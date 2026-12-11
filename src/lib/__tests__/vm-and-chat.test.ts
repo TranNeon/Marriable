@@ -1,4 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+
+vi.mock("#/index", () => ({
+	db: {},
+	pool: { query: vi.fn() },
+}));
+
 import {
 	isPlatformTool,
 	normalizeAndValidateSubdomain,

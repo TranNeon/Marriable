@@ -1,5 +1,11 @@
 import type { ChatCompletionMessageParam } from "openai/resources/index.mjs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("#/index", () => ({
+	db: {},
+	pool: { query: vi.fn() },
+}));
+
 import { PUBLISH_AI_TOOLS } from "#/lib/cloudflare-publish.server";
 import {
 	buildWorkspacePvcObject,
