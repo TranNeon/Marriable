@@ -1,0 +1,105 @@
+# In-cluster deployment manifest for Marriable web app.
+# Uses ServiceAccount "marriable-controller" (created by `pnpm k8s:bootstrap`)
+# so KUBE_API_URL / KUBE_API_TOKEN are auto-detected from the mounted pod SA
+# without an external port-forwarding proxy or storing cluster credentials.
+#
+# Before applying, create the Secret with your runtime credentials:
+#   kubectl -n marriable-sandboxes create secret generic marriable-app-secrets \
+#     --from-literal=DATABASE_URL='postgresql://user:pass@postgres-host:5432/marriable' \
+#     --from-literal=BETTER_AUTH_SECRET='replace-with-random-secret' \
+#     --from-literal=BETTER_AUTH_URL='https://app.neonesta.me' \
+#     --from-literal=OPENAI_API_URL='https://api.deepseek.com/v1' \
+#     --from-literal=OPENAI_API_KEY='replace-with-llm-key' \
+#     --from-literal=LLM_MODEL='deepseek-v4-flash' \
+#     --from-literal=CLOUDFLARE_API_TOKEN='replace-with-cf-token' \
+#     --from-literal=CLOUDFLARE_ZONE_ID='replace-with-zone-id' \
+#     --from-literal=CLOUDFLARE_ACCOUNT_ID='replace-with-account-id' \
+#     --from-literal=CLOUDFLARE_TUNNEL_ID='replace-with-tunnel-id'
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: marriable-app
+  namespace: marriable-sandboxes
+  labels:
+    app: marriable-app
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: marriable-app
+  template:
+    metadata:
+      labels:
+        app: marriable-app
+    spec:
+      serviceAccountName: marriable-controller
+      containers:
+        - name: marriable
+          image: ghcr.io/your-org/marriable:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - secretRef:
+                name: marriable-app-secrets
+                optional: true
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: PORT
+              value: "3000"
+            - name: SANDBOX_PROVIDER
+              value: "kubernetes"
+            - name: KUBE_NAMESPACE
+              value: "marriable-sandboxes"
+            - name: KUBE_PERSISTENT_STORAGE
+              value: "true"
+            - name: KUBE_STORAGE_CLASS
+              value: "local-path"
+            - name: KUBE_WORKSPACE_STORAGE_SIZE
+              value: "5Gi"
+            - name: PUBLISH_BASE_DOMAIN
+              value: "neonesta.me"
+            - name: SANDBOX_SCHEME
+              value: "https"
+            - name: SANDBOX_BASE_DOMAIN
+              value: "sandboxes.neonesta.me"
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: marriable-app
+  namespace: marriable-sandboxes
+  labels:
+    app: marriable-app
+spec:
+  type: ClusterIP
+  selector:
+    app: marriable-app
+  ports:
+    - name: http
+      port: 80
+      targetPort: 3000

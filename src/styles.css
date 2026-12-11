@@ -28,6 +28,10 @@
 }
 
 :root {
+    --popover: var(--color-popover);
+    --popover-foreground: var(--color-popover-foreground);
+    --border: var(--color-border);
+
     --color-canvas-default: #ffffff;
     --color-canvas-subtle: #f6f8fa;
     --color-border-default: #d0d7de;
@@ -54,7 +58,11 @@
     --hero-b: rgba(47, 106, 74, 0.2);
 }
 
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+:root.dark {
+    --popover: #111d22;
+    --popover-foreground: #e6f4f1;
+    --border: rgba(141, 229, 219, 0.22);
     --sea-ink: #d7ece8;
     --sea-ink-soft: #afcdc8;
     --lagoon: #60d7cf;

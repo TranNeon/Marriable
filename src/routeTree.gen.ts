@@ -9,31 +9,19 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as TestRouteImport } from './routes/test'
-import { Route as SseTestRouteImport } from './routes/sse-test'
 import { Route as LayoutRouteImport } from './routes/_layout'
 import { Route as ProjectsRouteRouteImport } from './routes/projects/route'
 import { Route as ProjectsIndexRouteImport } from './routes/projects/index'
 import { Route as LayoutIndexRouteImport } from './routes/_layout.index'
 import { Route as ProjectsPrjIdRouteImport } from './routes/projects/$prjId'
+import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as LayoutSignupRouteImport } from './routes/_layout.signup'
 import { Route as LayoutSigninRouteImport } from './routes/_layout.signin'
 import { Route as LayoutDashboardRouteImport } from './routes/_layout.dashboard'
 import { Route as LayoutAboutRouteImport } from './routes/_layout.about'
-import { Route as ApiSseIndexRouteImport } from './routes/api/sse/index'
 import { Route as ApiSseChatRouteImport } from './routes/api/sse/chat'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 
-const TestRoute = TestRouteImport.update({
-  id: '/test',
-  path: '/test',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SseTestRoute = SseTestRouteImport.update({
-  id: '/sse-test',
-  path: '/sse-test',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const LayoutRoute = LayoutRouteImport.update({
   id: '/_layout',
   getParentRoute: () => rootRouteImport,
@@ -58,6 +46,11 @@ const ProjectsPrjIdRoute = ProjectsPrjIdRouteImport.update({
   path: '/$prjId',
   getParentRoute: () => ProjectsRouteRoute,
 } as any)
+const ApiHealthRoute = ApiHealthRouteImport.update({
+  id: '/api/health',
+  path: '/api/health',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LayoutSignupRoute = LayoutSignupRouteImport.update({
   id: '/signup',
   path: '/signup',
@@ -78,11 +71,6 @@ const LayoutAboutRoute = LayoutAboutRouteImport.update({
   path: '/about',
   getParentRoute: () => LayoutRoute,
 } as any)
-const ApiSseIndexRoute = ApiSseIndexRouteImport.update({
-  id: '/api/sse/',
-  path: '/api/sse/',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiSseChatRoute = ApiSseChatRouteImport.update({
   id: '/api/sse/chat',
   path: '/api/sse/chat',
@@ -97,123 +85,95 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
 export interface FileRoutesByFullPath {
   '/projects': typeof ProjectsRouteRouteWithChildren
   '/': typeof LayoutIndexRoute
-  '/sse-test': typeof SseTestRoute
-  '/test': typeof TestRoute
   '/about': typeof LayoutAboutRoute
   '/dashboard': typeof LayoutDashboardRoute
   '/signin': typeof LayoutSigninRoute
   '/signup': typeof LayoutSignupRoute
+  '/api/health': typeof ApiHealthRoute
   '/projects/$prjId': typeof ProjectsPrjIdRoute
   '/projects/': typeof ProjectsIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/sse/chat': typeof ApiSseChatRoute
-  '/api/sse/': typeof ApiSseIndexRoute
 }
 export interface FileRoutesByTo {
-  '/sse-test': typeof SseTestRoute
-  '/test': typeof TestRoute
   '/about': typeof LayoutAboutRoute
   '/dashboard': typeof LayoutDashboardRoute
   '/signin': typeof LayoutSigninRoute
   '/signup': typeof LayoutSignupRoute
+  '/api/health': typeof ApiHealthRoute
   '/projects/$prjId': typeof ProjectsPrjIdRoute
   '/': typeof LayoutIndexRoute
   '/projects': typeof ProjectsIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/sse/chat': typeof ApiSseChatRoute
-  '/api/sse': typeof ApiSseIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/projects': typeof ProjectsRouteRouteWithChildren
   '/_layout': typeof LayoutRouteWithChildren
-  '/sse-test': typeof SseTestRoute
-  '/test': typeof TestRoute
   '/_layout/about': typeof LayoutAboutRoute
   '/_layout/dashboard': typeof LayoutDashboardRoute
   '/_layout/signin': typeof LayoutSigninRoute
   '/_layout/signup': typeof LayoutSignupRoute
+  '/api/health': typeof ApiHealthRoute
   '/projects/$prjId': typeof ProjectsPrjIdRoute
   '/_layout/': typeof LayoutIndexRoute
   '/projects/': typeof ProjectsIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/sse/chat': typeof ApiSseChatRoute
-  '/api/sse/': typeof ApiSseIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/projects'
     | '/'
-    | '/sse-test'
-    | '/test'
     | '/about'
     | '/dashboard'
     | '/signin'
     | '/signup'
+    | '/api/health'
     | '/projects/$prjId'
     | '/projects/'
     | '/api/auth/$'
     | '/api/sse/chat'
-    | '/api/sse/'
   fileRoutesByTo: FileRoutesByTo
   to:
-    | '/sse-test'
-    | '/test'
     | '/about'
     | '/dashboard'
     | '/signin'
     | '/signup'
+    | '/api/health'
     | '/projects/$prjId'
     | '/'
     | '/projects'
     | '/api/auth/$'
     | '/api/sse/chat'
-    | '/api/sse'
   id:
     | '__root__'
     | '/projects'
     | '/_layout'
-    | '/sse-test'
-    | '/test'
     | '/_layout/about'
     | '/_layout/dashboard'
     | '/_layout/signin'
     | '/_layout/signup'
+    | '/api/health'
     | '/projects/$prjId'
     | '/_layout/'
     | '/projects/'
     | '/api/auth/$'
     | '/api/sse/chat'
-    | '/api/sse/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   ProjectsRouteRoute: typeof ProjectsRouteRouteWithChildren
   LayoutRoute: typeof LayoutRouteWithChildren
-  SseTestRoute: typeof SseTestRoute
-  TestRoute: typeof TestRoute
+  ApiHealthRoute: typeof ApiHealthRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiSseChatRoute: typeof ApiSseChatRoute
-  ApiSseIndexRoute: typeof ApiSseIndexRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/test': {
-      id: '/test'
-      path: '/test'
-      fullPath: '/test'
-      preLoaderRoute: typeof TestRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/sse-test': {
-      id: '/sse-test'
-      path: '/sse-test'
-      fullPath: '/sse-test'
-      preLoaderRoute: typeof SseTestRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/_layout': {
       id: '/_layout'
       path: ''
@@ -249,6 +209,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProjectsPrjIdRouteImport
       parentRoute: typeof ProjectsRouteRoute
     }
+    '/api/health': {
+      id: '/api/health'
+      path: '/api/health'
+      fullPath: '/api/health'
+      preLoaderRoute: typeof ApiHealthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_layout/signup': {
       id: '/_layout/signup'
       path: '/signup'
@@ -276,13 +243,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/about'
       preLoaderRoute: typeof LayoutAboutRouteImport
       parentRoute: typeof LayoutRoute
-    }
-    '/api/sse/': {
-      id: '/api/sse/'
-      path: '/api/sse'
-      fullPath: '/api/sse/'
-      preLoaderRoute: typeof ApiSseIndexRouteImport
-      parentRoute: typeof rootRouteImport
     }
     '/api/sse/chat': {
       id: '/api/sse/chat'
@@ -337,11 +297,9 @@ const LayoutRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   ProjectsRouteRoute: ProjectsRouteRouteWithChildren,
   LayoutRoute: LayoutRouteWithChildren,
-  SseTestRoute: SseTestRoute,
-  TestRoute: TestRoute,
+  ApiHealthRoute: ApiHealthRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiSseChatRoute: ApiSseChatRoute,
-  ApiSseIndexRoute: ApiSseIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -1,0 +1,16 @@
+node_modules
+.git
+.gitignore
+dist
+.netlify
+.tanstack
+.vscode
+.idea
+.env
+.env.*
+!.env-example
+scripts/dev-bridge.mjs
+docs/
+*.webm
+*.log
+html.html

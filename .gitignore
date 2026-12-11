@@ -14,3 +14,7 @@ todos.json
 
 # Local Netlify folder
 .netlify
+
+# Local development proxy & recordings
+scripts/dev-bridge.mjs
+vm-ux-proof.webm
