@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type Docker from "dockerode";
 import type { VmLifecycleInfo, VmState } from "#/lib/types/sandbox";
 
@@ -92,8 +93,9 @@ export async function createDockerContainer(
 	uniqueId?: string | number,
 ): Promise<{ id: string }> {
 	const docker = await getDocker();
-	const rawSuffix = String(uniqueId ?? Date.now().toString(36));
-	const suffix = sanitizeSubdomain(rawSuffix) || Date.now().toString(36);
+	const rawSuffix = String(uniqueId ?? crypto.randomBytes(4).toString("hex"));
+	const suffix =
+		sanitizeSubdomain(rawSuffix) || crypto.randomBytes(4).toString("hex");
 	const baseMaxLen = Math.max(1, 63 - suffix.length - 1);
 	const base = sanitizeSubdomain(projectName)
 		.slice(0, baseMaxLen)

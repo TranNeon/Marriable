@@ -1,3 +1,4 @@
+import { getKubeConfig } from "#/lib/k8s/client.server";
 import { isK8sContainerId, parseK8sContainerId } from "#/lib/k8s/manifests";
 import {
 	createK8sSandbox,
@@ -10,6 +11,10 @@ import {
 } from "#/lib/k8s/vm-lifecycle.server";
 import { findContainerIdForProject } from "#/lib/repositories/project.repo";
 import {
+	isSandboxAuthRequired,
+	signSandboxAccessToken,
+} from "#/lib/sandbox/access-token.server";
+import {
 	createDockerContainer,
 	getDockerAccessUrl,
 	getDockerContainersStateMap,
@@ -20,6 +25,7 @@ import {
 	stopDockerContainerIfRunning,
 	stopDockerVm,
 } from "#/lib/sandbox/docker.server";
+import { invalidateOwnershipCacheForProject } from "#/lib/sandbox/ownership-cache.server";
 import type {
 	SandboxProvider,
 	VmLifecycleInfo,
@@ -57,6 +63,46 @@ async function notifyVmEviction(prjId: number): Promise<void> {
 	for (const hook of evictionHooks) {
 		await hook(prjId).catch(() => {});
 	}
+}
+
+function trySignSandboxToken(
+	prjId: number,
+	userId: string | undefined,
+	containerId: string | null,
+): string | null {
+	if (!userId || !containerId) return null;
+	const parsed = parseK8sContainerId(containerId);
+	if (!parsed) return null;
+	try {
+		return signSandboxAccessToken({
+			userId,
+			projectId: prjId,
+			vmName: parsed.name,
+		});
+	} catch {
+		return null;
+	}
+}
+
+function attachSandboxAuth(
+	prjId: number,
+	userId: string | undefined,
+	vmInfo: VmLifecycleInfo,
+): VmLifecycleInfo {
+	if (
+		vmInfo.state !== "running" ||
+		!vmInfo.containerId ||
+		!isK8sContainerId(vmInfo.containerId)
+	) {
+		return vmInfo;
+	}
+
+	const accessToken = trySignSandboxToken(prjId, userId, vmInfo.containerId);
+	return {
+		...vmInfo,
+		accessToken,
+		authRequired: isSandboxAuthRequired(),
+	};
 }
 
 function ensureVmIdleReaperStarted(): void {
@@ -145,9 +191,12 @@ export async function waitForSandboxReady(
 export async function createContainer(
 	projectName: string,
 	uniqueId?: string | number,
+	options?: { waitForReady?: boolean },
 ): Promise<{ id: string }> {
 	if (getSandboxProvider() === "kubernetes") {
-		return await createK8sSandbox(projectName, uniqueId);
+		return await createK8sSandbox(projectName, uniqueId, {
+			waitForReady: options?.waitForReady,
+		});
 	}
 	return await createDockerContainer(projectName, uniqueId);
 }
@@ -167,15 +216,21 @@ export async function getContainerAccessURL(
 			containerId,
 			getLastVmActivity(prjId),
 		);
+		let justStarted = false;
 		if (info.state === "stopped" || info.state === "paused") {
 			info = await startK8sVm(prjId, containerId);
+			justStarted = true;
 		}
 		if (!info.accessUrl) {
 			throw new Error(
 				info.error ?? `Kubernetes sandbox ${containerId} is not ready yet`,
 			);
 		}
-		await waitForSandboxReady(info.accessUrl);
+		// K8s readinessProbe already verifies /code-server/ on running pods;
+		// only fall back to gateway HTTP probe if start did not finish cleanly.
+		if (justStarted && info.state !== "running") {
+			await waitForSandboxReady(info.accessUrl);
+		}
 		touchVmActivity(prjId, containerId);
 		return info.accessUrl;
 	}
@@ -186,6 +241,59 @@ export async function getContainerAccessURL(
 	}
 	touchVmActivity(prjId, containerId);
 	return accessUrl;
+}
+
+export async function getMcpTargetForProject(
+	prjId: number,
+	userId?: string,
+): Promise<{ mcpUrl: string; authToken?: string }> {
+	const containerId = await findContainerIdForProject(prjId, userId);
+	if (!containerId) {
+		throw new Error("Container not found or access denied");
+	}
+
+	if (isK8sContainerId(containerId)) {
+		const parsed = parseK8sContainerId(containerId);
+		if (!parsed) {
+			throw new Error(`Invalid Kubernetes VM ID: ${containerId}`);
+		}
+		let info = await getK8sVmStatus(
+			prjId,
+			containerId,
+			getLastVmActivity(prjId),
+		);
+		if (info.state === "stopped" || info.state === "paused") {
+			info = await startK8sVm(prjId, containerId);
+		}
+		if (!info.accessUrl) {
+			throw new Error(
+				info.error ?? `Kubernetes sandbox ${containerId} is not ready yet`,
+			);
+		}
+		touchVmActivity(prjId, containerId);
+
+		// When running inside the cluster, hit the pod's ClusterIP directly
+		// instead of hairpinning through the public sandbox-gateway.
+		if (getKubeConfig().isInCluster) {
+			return {
+				mcpUrl: `http://${parsed.name}.${parsed.namespace}.svc.cluster.local:8080/mcp`,
+			};
+		}
+
+		const authToken =
+			trySignSandboxToken(prjId, userId, containerId) ?? undefined;
+		return {
+			mcpUrl: `${info.accessUrl.replace(/\/+$/, "")}/mcp`,
+			authToken,
+		};
+	}
+
+	const { accessUrl, justStarted } = await getDockerAccessUrl(containerId);
+	if (justStarted) {
+		await waitForSandboxReady(accessUrl);
+	}
+	touchVmActivity(prjId, containerId);
+	return { mcpUrl: `${accessUrl.replace(/\/+$/, "")}/mcp` };
 }
 
 export async function getVmStatus(
@@ -205,7 +313,7 @@ export async function getVmStatus(
 	if (vmInfo.state === "running") {
 		touchVmActivity(prjId, containerId);
 	}
-	return vmInfo;
+	return attachSandboxAuth(prjId, userId, vmInfo);
 }
 
 export async function startVm(
@@ -217,18 +325,19 @@ export async function startVm(
 		throw new Error("Project not found or access denied");
 	}
 
-	const vmInfo = isK8sContainerId(containerId)
+	const isK8s = isK8sContainerId(containerId);
+	const vmInfo = isK8s
 		? await startK8sVm(prjId, containerId)
 		: await startDockerVm(containerId, getLastVmActivity(prjId));
 
-	if (vmInfo.accessUrl) {
+	if (!isK8s && vmInfo.accessUrl) {
 		await waitForSandboxReady(vmInfo.accessUrl);
 	}
 	touchVmActivity(prjId, containerId);
-	return {
+	return attachSandboxAuth(prjId, userId, {
 		...vmInfo,
 		lastActiveAt: getLastVmActivity(prjId),
-	};
+	});
 }
 
 export async function stopVm(
@@ -260,27 +369,30 @@ export async function restartVm(
 
 	await notifyVmEviction(prjId);
 
-	const vmInfo = isK8sContainerId(containerId)
+	const isK8s = isK8sContainerId(containerId);
+	const vmInfo = isK8s
 		? await restartK8sVm(prjId, containerId)
 		: await restartDockerVm(containerId, getLastVmActivity(prjId));
 
-	if (vmInfo.accessUrl) {
+	if (!isK8s && vmInfo.accessUrl) {
 		await waitForSandboxReady(vmInfo.accessUrl);
 	}
 	touchVmActivity(prjId, containerId);
-	return {
+	return attachSandboxAuth(prjId, userId, {
 		...vmInfo,
 		lastActiveAt: getLastVmActivity(prjId),
-	};
+	});
 }
 
 export async function recreateVm(
 	prjId: number,
 	projectName: string,
 	oldContainerId: string | null,
+	userId?: string,
 ): Promise<{ info: VmLifecycleInfo; newContainerId: string }> {
 	await notifyVmEviction(prjId);
 	vmActivity.delete(prjId);
+	invalidateOwnershipCacheForProject(prjId);
 
 	if (oldContainerId && isK8sContainerId(oldContainerId)) {
 		const oldParsed = parseK8sContainerId(oldContainerId);
@@ -288,17 +400,15 @@ export async function recreateVm(
 		await deleteK8sVm(oldContainerId, { deletePvc: false });
 		const created = await createK8sSandbox(projectName, prjId, {
 			reuseName: oldParsed?.name,
+			waitForReady: true,
 		});
 		const vmInfo = await getK8sVmStatus(prjId, created.id, Date.now());
-		if (vmInfo.accessUrl) {
-			await waitForSandboxReady(vmInfo.accessUrl);
-		}
 		touchVmActivity(prjId, created.id);
 		return {
-			info: {
+			info: attachSandboxAuth(prjId, userId, {
 				...vmInfo,
 				lastActiveAt: getLastVmActivity(prjId),
-			},
+			}),
 			newContainerId: created.id,
 		};
 	}
@@ -307,20 +417,23 @@ export async function recreateVm(
 		await stopAndRemoveContainer(oldContainerId, prjId);
 	}
 
-	const created = await createContainer(projectName, prjId);
-	const vmInfo = isK8sContainerId(created.id)
+	const created = await createContainer(projectName, prjId, {
+		waitForReady: true,
+	});
+	const isK8s = isK8sContainerId(created.id);
+	const vmInfo = isK8s
 		? await getK8sVmStatus(prjId, created.id, Date.now())
 		: await getDockerVmStatus(created.id, Date.now());
 
-	if (vmInfo.accessUrl) {
+	if (!isK8s && vmInfo.accessUrl) {
 		await waitForSandboxReady(vmInfo.accessUrl);
 	}
 	touchVmActivity(prjId, created.id);
 	return {
-		info: {
+		info: attachSandboxAuth(prjId, userId, {
 			...vmInfo,
 			lastActiveAt: getLastVmActivity(prjId),
-		},
+		}),
 		newContainerId: created.id,
 	};
 }
@@ -332,6 +445,7 @@ export async function stopAndRemoveContainer(
 	if (prjId !== undefined) {
 		await notifyVmEviction(prjId);
 		vmActivity.delete(prjId);
+		invalidateOwnershipCacheForProject(prjId);
 	}
 
 	if (isK8sContainerId(containerId)) {

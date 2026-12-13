@@ -6,7 +6,7 @@ import { createServerOnlyFn } from "@tanstack/react-start";
 import type { ChatCompletionTool } from "openai/resources/index.mjs";
 import { findContainerIdForProject } from "#/lib/repositories/project.repo";
 import {
-	getContainerAccessURL,
+	getMcpTargetForProject,
 	registerVmEvictionHook,
 } from "#/lib/sandbox/service.server";
 
@@ -25,6 +25,10 @@ interface McpCacheEntry {
 }
 
 const mcpCache = new Map<number, McpCacheEntry>();
+const inFlightConnects = new Map<
+	number,
+	Promise<{ client: Client; openai_tools: ChatCompletionTool[] }>
+>();
 let evictionSweepStarted = false;
 
 function ensureCacheEvictionSweepStarted(): void {
@@ -50,8 +54,15 @@ export async function evictMcpClient(prjId: number): Promise<void> {
 	await entry.client.close().catch(() => {});
 }
 
-async function mcpConnect(mcpUrl: string, name?: string): Promise<Client> {
+async function mcpConnect(
+	mcpUrl: string,
+	name?: string,
+	authToken?: string,
+): Promise<Client> {
 	let lastError: unknown;
+	const requestInit: RequestInit | undefined = authToken
+		? { headers: { Authorization: `Bearer ${authToken}` } }
+		: undefined;
 
 	for (
 		let attempt = 0;
@@ -63,7 +74,10 @@ async function mcpConnect(mcpUrl: string, name?: string): Promise<Client> {
 			{ capabilities: {} },
 		);
 
-		const httpTransport = new StreamableHTTPClientTransport(new URL(mcpUrl));
+		const httpTransport = new StreamableHTTPClientTransport(
+			new URL(mcpUrl),
+			requestInit ? { requestInit } : undefined,
+		);
 		try {
 			await client.connect(httpTransport);
 			return client;
@@ -72,6 +86,7 @@ async function mcpConnect(mcpUrl: string, name?: string): Promise<Client> {
 
 			const sseTransport = new SSEClientTransport(
 				new URL(mcpUrl.replace("/mcp", "/mcp/sse")),
+				requestInit ? { requestInit } : undefined,
 			);
 			try {
 				await client.connect(sseTransport);
@@ -213,37 +228,59 @@ export const getMcpClientAndTools = createServerOnlyFn(
 			}
 		}
 
-		const accessURL = await getContainerAccessURL(prjId, userId);
-		const client = await mcpConnect(`${accessURL}/mcp`, String(prjId));
-		try {
-			const { tools: mcpTools } = await client.listTools();
-			const openai_tools: ChatCompletionTool[] = mcpTools.map((t: Tool) => ({
-				type: "function" as const,
-				function: {
-					name: t.name,
-					description: t.description ?? t.name,
-					parameters: (t.inputSchema ?? {}) as Record<string, unknown>,
-				},
-			}));
-			console.log(
-				`✓ MCP connected  ${mcpTools.length} tools: ${mcpTools.map((t) => t.name).join("  ")}\n`,
-			);
-
-			const previous = mcpCache.get(prjId);
-			if (previous && previous.client !== client) {
-				void previous.client.close().catch(() => {});
+		const pending = inFlightConnects.get(prjId);
+		if (pending) {
+			if (userId !== undefined) {
+				const containerId = await findContainerIdForProject(prjId, userId);
+				if (!containerId) {
+					throw new Error("Container not found or access denied");
+				}
 			}
-			ensureCacheEvictionSweepStarted();
-			mcpCache.set(prjId, {
-				client,
-				openai_tools,
-				lastUsed: Date.now(),
-			});
+			return await pending;
+		}
 
-			return { client, openai_tools };
-		} catch (err) {
-			await client.close().catch(() => {});
-			throw err;
+		const connectPromise = (async () => {
+			const { mcpUrl, authToken } = await getMcpTargetForProject(prjId, userId);
+			const client = await mcpConnect(mcpUrl, String(prjId), authToken);
+			try {
+				const { tools: mcpTools } = await client.listTools();
+				const openai_tools: ChatCompletionTool[] = mcpTools.map((t: Tool) => ({
+					type: "function" as const,
+					function: {
+						name: t.name,
+						description: t.description ?? t.name,
+						parameters: (t.inputSchema ?? {}) as Record<string, unknown>,
+					},
+				}));
+				console.log(
+					`✓ MCP connected  ${mcpTools.length} tools: ${mcpTools.map((t) => t.name).join("  ")}\n`,
+				);
+
+				const previous = mcpCache.get(prjId);
+				if (previous && previous.client !== client) {
+					void previous.client.close().catch(() => {});
+				}
+				ensureCacheEvictionSweepStarted();
+				mcpCache.set(prjId, {
+					client,
+					openai_tools,
+					lastUsed: Date.now(),
+				});
+
+				return { client, openai_tools };
+			} catch (err) {
+				await client.close().catch(() => {});
+				throw err;
+			}
+		})();
+
+		inFlightConnects.set(prjId, connectPromise);
+		try {
+			return await connectPromise;
+		} finally {
+			if (inFlightConnects.get(prjId) === connectPromise) {
+				inFlightConnects.delete(prjId);
+			}
 		}
 	},
 );

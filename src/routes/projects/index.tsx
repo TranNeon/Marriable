@@ -41,7 +41,9 @@ function RouteComponent() {
 			queryClient.invalidateQueries({ queryKey: ["projects"] });
 			setProjectName("");
 			if (created?.id) {
-				toast.success(`Sandbox VM "${created.name}" provisioned!`);
+				toast.success(
+					`Project "${created.name}" created — booting Sandbox VM...`,
+				);
 				navigate({
 					to: "/projects/$prjId",
 					params: { prjId: created.id.toString() },

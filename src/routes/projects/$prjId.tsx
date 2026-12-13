@@ -50,10 +50,15 @@ function RouteComponent() {
 
 	const accessURL = vmStatus?.state === "running" ? vmStatus.accessUrl : null;
 	const baseUrl = accessURL ? accessURL.replace(/\/+$/, "") : "";
-	const vncUrl = baseUrl ? `${baseUrl}/vnc/index.html?autoconnect=true` : "";
-	const codeServerUrl = baseUrl
-		? `${baseUrl}/code-server/?folder=/home/gem`
-		: "";
+	const buildPaneUrl = (panePath: string) => {
+		if (!baseUrl) return "";
+		if (vmStatus?.authRequired && vmStatus.accessToken) {
+			return `${baseUrl}/_marriable_auth?token=${encodeURIComponent(vmStatus.accessToken)}&next=${encodeURIComponent(panePath)}`;
+		}
+		return `${baseUrl}${panePath}`;
+	};
+	const vncUrl = buildPaneUrl("/vnc/index.html?autoconnect=true");
+	const codeServerUrl = buildPaneUrl("/code-server/?folder=/home/gem");
 
 	return (
 		<ResizablePanelGroup

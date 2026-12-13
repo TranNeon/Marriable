@@ -10,6 +10,7 @@ import {
 	listProjectsForUser,
 	updateProjectContainer,
 } from "#/lib/repositories/project.repo";
+import { invalidateOwnershipCacheForProject } from "#/lib/sandbox/ownership-cache.server";
 import {
 	createContainer,
 	getContainersStateMap,
@@ -30,7 +31,9 @@ export const createProjectFn = createServerFn({ method: "POST" })
 	.inputValidator(createProjectSchema)
 	.middleware([authMiddleware])
 	.handler(async ({ data, context }) => {
-		const container = await createContainer(data.name);
+		const container = await createContainer(data.name, undefined, {
+			waitForReady: false,
+		});
 		try {
 			return await insertProject({
 				name: data.name,
@@ -94,6 +97,7 @@ export const delProjectFn = createServerFn({ method: "POST" })
 			}
 		}
 
+		invalidateOwnershipCacheForProject(data.id);
 		await deleteProjectForUser(data.id, context.user.id);
 
 		return "ok";
@@ -144,6 +148,7 @@ export const recreateVmFn = createServerFn({ method: "POST" })
 			row.id,
 			row.name,
 			row.attachedContainer,
+			context.user.id,
 		);
 
 		await updateProjectContainer(row.id, context.user.id, newContainerId);
