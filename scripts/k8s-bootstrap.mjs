@@ -35,6 +35,7 @@ function parseArgs(argv) {
 		tunnelId: process.env.CLOUDFLARE_TUNNEL_ID || "",
 		storageClass: process.env.KUBE_STORAGE_CLASS || "",
 		storageSize: process.env.KUBE_WORKSPACE_STORAGE_SIZE || "5Gi",
+		authVerifyUrl: process.env.SANDBOX_AUTH_VERIFY_URL || "",
 		skipStorageProvisioner: false,
 		writeEnv: true,
 		envFile: path.resolve(process.cwd(), ".env"),
@@ -57,6 +58,8 @@ function parseArgs(argv) {
 			opts.storageClass = argv[++i];
 		else if (a === "--storage-size" && argv[i + 1])
 			opts.storageSize = argv[++i];
+		else if (a === "--auth-verify-url" && argv[i + 1])
+			opts.authVerifyUrl = argv[++i];
 		else if (a === "--skip-storage-provisioner")
 			opts.skipStorageProvisioner = true;
 		else if (a === "--no-env") opts.writeEnv = false;
@@ -74,6 +77,7 @@ function parseArgs(argv) {
   --tunnel-id <uuid>       Cloudflare tunnel UUID (defaults to CLOUDFLARE_TUNNEL_ID)
   --storage-class <name>   Kubernetes StorageClass for /home/gem PVCs (default: auto/local-path)
   --storage-size <size>    Default PVC size per sandbox (default: 5Gi)
+  --auth-verify-url <url>  Enable Nginx auth_request sandbox ownership check via verify URL (env: SANDBOX_AUTH_VERIFY_URL)
   --skip-storage-provisioner  Do not install Rancher local-path-provisioner if no StorageClass exists
   --no-env                 Do not update .env with minted KUBE_API_TOKEN`);
 			process.exit(0);
@@ -177,6 +181,54 @@ function buildCoreManifests(opts, dnsIp) {
 	const escapedDomain = escapeRegex(opts.publishDomain);
 	const nodePortLine =
 		opts.serviceType === "NodePort" ? `\n      nodePort: ${opts.nodePort}` : "";
+	const authVerifyUrl = (opts.authVerifyUrl || "").trim();
+	const authMaps = authVerifyUrl
+		? `
+    map $http_x_forwarded_proto $sandbox_cookie_attrs {
+        https   "Path=/; HttpOnly; SameSite=None; Secure; Partitioned";
+        default "Path=/; HttpOnly; SameSite=Lax";
+    }
+
+    map $request_uri $sandbox_token {
+        ~[?&]token=([^&]+) $1;
+        default "";
+    }
+`
+		: "";
+	const authLocations = authVerifyUrl
+		? `        location = /_auth_verify {
+            internal;
+            set $auth_upstream ${authVerifyUrl};
+            proxy_pass $auth_upstream;
+            proxy_http_version 1.1;
+            proxy_pass_request_body off;
+            proxy_set_header Content-Length "";
+            proxy_set_header X-Original-Host $http_host;
+            proxy_set_header X-Original-URI $request_uri;
+            proxy_set_header X-Sandbox-Token $sandbox_token;
+            proxy_set_header Authorization $http_authorization;
+            proxy_set_header Cookie $http_cookie;
+        }
+
+        location = /_marriable_auth {
+            auth_request /_auth_verify;
+            try_files /__marriable_auth_redirect__ @_marriable_auth_redirect;
+        }
+
+        location @_marriable_auth_redirect {
+            absolute_redirect off;
+            add_header Set-Cookie "marriable_sandbox_token=$arg_token; $sandbox_cookie_attrs" always;
+            add_header Cache-Control "no-store" always;
+            return 302 $safe_next;
+        }`
+		: `        location = /_marriable_auth {
+            absolute_redirect off;
+            add_header Cache-Control "no-store" always;
+            return 302 $safe_next;
+        }`;
+	const rootAuthDirective = authVerifyUrl
+		? "            auth_request /_auth_verify;\n"
+		: "";
 
 	return `apiVersion: v1
 kind: Namespace
@@ -239,6 +291,11 @@ data:
         ''      close;
     }
 
+    map $arg_next $safe_next {
+        ~^/[^/] $arg_next;
+        default /;
+    }
+${authMaps}
     server {
         listen 80;
         # Published web apps on *.${opts.publishDomain}
@@ -270,13 +327,20 @@ data:
 
         resolver ${dnsIp} valid=5s ipv6=off;
 
+        gzip on;
+        gzip_proxied any;
+        gzip_min_length 1024;
+        gzip_types application/javascript text/css application/json image/svg+xml text/plain;
+
         location = /healthz {
             return 200 "ok\\n";
             add_header Content-Type text/plain;
         }
 
+${authLocations}
+
         location / {
-            set $upstream http://$vm.${opts.namespace}.svc.cluster.local:8080;
+${rootAuthDirective}            set $upstream http://$vm.${opts.namespace}.svc.cluster.local:8080;
             proxy_pass $upstream;
             proxy_http_version 1.1;
             proxy_set_header Upgrade $http_upgrade;
@@ -471,6 +535,9 @@ async function main() {
 	console.log(`[k8s:bootstrap] Publish domain : *.${opts.publishDomain}`);
 	console.log(
 		`[k8s:bootstrap] Gateway svc    : ${opts.serviceType}${opts.serviceType === "NodePort" ? ` (:${opts.nodePort})` : ""}`,
+	);
+	console.log(
+		`[k8s:bootstrap] Auth verify    : ${opts.authVerifyUrl || "disabled (local dev mode)"}`,
 	);
 
 	// 1. Detect cluster DNS ClusterIP & ensure StorageClass for persistent /home/gem volumes

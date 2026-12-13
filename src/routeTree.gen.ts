@@ -20,6 +20,7 @@ import { Route as LayoutSigninRouteImport } from './routes/_layout.signin'
 import { Route as LayoutDashboardRouteImport } from './routes/_layout.dashboard'
 import { Route as LayoutAboutRouteImport } from './routes/_layout.about'
 import { Route as ApiSseChatRouteImport } from './routes/api/sse/chat'
+import { Route as ApiSandboxVerifyRouteImport } from './routes/api/sandbox/verify'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 
 const LayoutRoute = LayoutRouteImport.update({
@@ -76,6 +77,11 @@ const ApiSseChatRoute = ApiSseChatRouteImport.update({
   path: '/api/sse/chat',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiSandboxVerifyRoute = ApiSandboxVerifyRouteImport.update({
+  id: '/api/sandbox/verify',
+  path: '/api/sandbox/verify',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -93,6 +99,7 @@ export interface FileRoutesByFullPath {
   '/projects/$prjId': typeof ProjectsPrjIdRoute
   '/projects/': typeof ProjectsIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/sandbox/verify': typeof ApiSandboxVerifyRoute
   '/api/sse/chat': typeof ApiSseChatRoute
 }
 export interface FileRoutesByTo {
@@ -105,6 +112,7 @@ export interface FileRoutesByTo {
   '/': typeof LayoutIndexRoute
   '/projects': typeof ProjectsIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/sandbox/verify': typeof ApiSandboxVerifyRoute
   '/api/sse/chat': typeof ApiSseChatRoute
 }
 export interface FileRoutesById {
@@ -120,6 +128,7 @@ export interface FileRoutesById {
   '/_layout/': typeof LayoutIndexRoute
   '/projects/': typeof ProjectsIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/sandbox/verify': typeof ApiSandboxVerifyRoute
   '/api/sse/chat': typeof ApiSseChatRoute
 }
 export interface FileRouteTypes {
@@ -135,6 +144,7 @@ export interface FileRouteTypes {
     | '/projects/$prjId'
     | '/projects/'
     | '/api/auth/$'
+    | '/api/sandbox/verify'
     | '/api/sse/chat'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -147,6 +157,7 @@ export interface FileRouteTypes {
     | '/'
     | '/projects'
     | '/api/auth/$'
+    | '/api/sandbox/verify'
     | '/api/sse/chat'
   id:
     | '__root__'
@@ -161,6 +172,7 @@ export interface FileRouteTypes {
     | '/_layout/'
     | '/projects/'
     | '/api/auth/$'
+    | '/api/sandbox/verify'
     | '/api/sse/chat'
   fileRoutesById: FileRoutesById
 }
@@ -169,6 +181,7 @@ export interface RootRouteChildren {
   LayoutRoute: typeof LayoutRouteWithChildren
   ApiHealthRoute: typeof ApiHealthRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiSandboxVerifyRoute: typeof ApiSandboxVerifyRoute
   ApiSseChatRoute: typeof ApiSseChatRoute
 }
 
@@ -251,6 +264,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSseChatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/sandbox/verify': {
+      id: '/api/sandbox/verify'
+      path: '/api/sandbox/verify'
+      fullPath: '/api/sandbox/verify'
+      preLoaderRoute: typeof ApiSandboxVerifyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -299,6 +319,7 @@ const rootRouteChildren: RootRouteChildren = {
   LayoutRoute: LayoutRouteWithChildren,
   ApiHealthRoute: ApiHealthRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiSandboxVerifyRoute: ApiSandboxVerifyRoute,
   ApiSseChatRoute: ApiSseChatRoute,
 }
 export const routeTree = rootRouteImport

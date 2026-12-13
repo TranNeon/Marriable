@@ -66,6 +66,8 @@ spec:
               value: "https"
             - name: SANDBOX_BASE_DOMAIN
               value: "sandboxes.neonesta.me"
+            - name: SANDBOX_AUTH_REQUIRED
+              value: "true"
           readinessProbe:
             httpGet:
               path: /api/health

@@ -12,6 +12,8 @@ export interface VmLifecycleInfo {
 	state: VmState;
 	containerId: string | null;
 	accessUrl: string | null;
+	accessToken?: string | null;
+	authRequired?: boolean;
 	hostname?: string | null;
 	startedAt: string | null;
 	lastActiveAt: number | null;
