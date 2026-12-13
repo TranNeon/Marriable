@@ -79,8 +79,16 @@ export function useVmLifecycle(prjId: string) {
 	} = useQuery({
 		queryKey: ["vmStatus", prjId],
 		queryFn: () => getVmStatus({ data: { projId: numericPrjId } }),
-		refetchInterval: (query) =>
-			query.state.data?.state === "restarting" ? 3_000 : 10_000,
+		refetchInterval: (query) => {
+			const state = query.state.data?.state;
+			if (state === "restarting") return 3_000;
+			if (state === "running") return 30_000;
+			if (state === "stopped" || state === "missing" || state === "error") {
+				return false;
+			}
+			return 5_000;
+		},
+		refetchIntervalInBackground: false,
 	});
 
 	const startVmMutation = useVmAction({

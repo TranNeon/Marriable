@@ -3,6 +3,12 @@ import type { ChatCompletionMessageParam } from "openai/resources/index.mjs";
 import { llmHistory, project } from "#/db/schema";
 import { db } from "#/index";
 
+export interface LlmHistorySummary {
+	id: number;
+	name: string | null;
+	projectId: number | null;
+}
+
 export interface LlmHistoryRow {
 	id: number;
 	name: string | null;
@@ -31,17 +37,17 @@ export async function findHistoryForUser(
 export async function listHistoriesForProject(
 	prjId: number,
 	userId: string,
-): Promise<LlmHistoryRow[]> {
+): Promise<LlmHistorySummary[]> {
 	return await db
 		.select({
 			id: llmHistory.id,
 			name: llmHistory.name,
 			projectId: llmHistory.projectId,
-			content: llmHistory.content,
 		})
 		.from(llmHistory)
 		.innerJoin(project, eq(llmHistory.projectId, project.id))
-		.where(and(eq(llmHistory.projectId, prjId), eq(project.userId, userId)));
+		.where(and(eq(llmHistory.projectId, prjId), eq(project.userId, userId)))
+		.orderBy(llmHistory.id);
 }
 
 export async function createHistoryForProject(

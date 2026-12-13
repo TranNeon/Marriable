@@ -7,6 +7,24 @@ const DEFAULT_SANDBOX_IMAGE = "ghcr.io/agent-infra/sandbox:latest";
 const DEFAULT_SANDBOX_SCHEME = "http";
 const DEFAULT_SANDBOX_BASE_DOMAIN = "127.0.0.1.nip.io:18080";
 const IN_CLUSTER_SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount";
+const IN_CLUSTER_SA_CACHE_TTL_MS = 60_000;
+const MAX_HTTPS_AGENTS = 8;
+
+const sharedHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 20 });
+const httpsAgentCache = new Map<string, https.Agent>();
+
+interface InClusterSaCache {
+	token: string | undefined;
+	ca: string | undefined;
+	namespace: string | undefined;
+	expiresAt: number;
+}
+
+let inClusterSaCache: InClusterSaCache | null = null;
+
+export function clearKubeConfigCache(): void {
+	inClusterSaCache = null;
+}
 
 export type KubeRequestMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -38,6 +56,12 @@ export interface K8sDeployment {
 		availableReplicas?: number;
 		updatedReplicas?: number;
 		replicas?: number;
+		conditions?: Array<{
+			type?: string;
+			status?: string;
+			reason?: string;
+			message?: string;
+		}>;
 	};
 }
 
@@ -108,10 +132,57 @@ function readInClusterFile(filename: string): string | undefined {
 	}
 }
 
+function readInClusterSaFiles(): {
+	token: string | undefined;
+	ca: string | undefined;
+	namespace: string | undefined;
+} {
+	const now = Date.now();
+	if (inClusterSaCache && now < inClusterSaCache.expiresAt) {
+		return inClusterSaCache;
+	}
+	inClusterSaCache = {
+		token: readInClusterFile("token"),
+		ca: readInClusterFile("ca.crt"),
+		namespace: readInClusterFile("namespace"),
+		expiresAt: now + IN_CLUSTER_SA_CACHE_TTL_MS,
+	};
+	return inClusterSaCache;
+}
+
+function getHttpsAgent(
+	caData: string | undefined,
+	insecureTls: boolean,
+): https.Agent {
+	const key = `${insecureTls}:${caData ?? ""}`;
+	const existing = httpsAgentCache.get(key);
+	if (existing) {
+		return existing;
+	}
+	if (httpsAgentCache.size >= MAX_HTTPS_AGENTS) {
+		const oldestKey = httpsAgentCache.keys().next().value;
+		if (oldestKey !== undefined) {
+			const oldest = httpsAgentCache.get(oldestKey);
+			httpsAgentCache.delete(oldestKey);
+			oldest?.destroy();
+		}
+	}
+	const agent = new https.Agent({
+		keepAlive: true,
+		maxSockets: 20,
+		ca: caData,
+		rejectUnauthorized: !insecureTls,
+	});
+	httpsAgentCache.set(key, agent);
+	return agent;
+}
+
 export function getKubeConfig() {
-	const inClusterToken = readInClusterFile("token");
-	const inClusterCa = readInClusterFile("ca.crt");
-	const inClusterNs = readInClusterFile("namespace");
+	const {
+		token: inClusterToken,
+		ca: inClusterCa,
+		namespace: inClusterNs,
+	} = readInClusterSaFiles();
 	const inClusterHost = process.env.KUBERNETES_SERVICE_HOST;
 	const inClusterPort = process.env.KUBERNETES_SERVICE_PORT || "443";
 	const isInCluster = Boolean(
@@ -196,6 +267,8 @@ async function kubeRequest<T>(
 		headers["Content-Length"] = String(Buffer.byteLength(payload));
 	}
 
+	const agent = isHttps ? getHttpsAgent(caData, insecureTls) : sharedHttpAgent;
+
 	return new Promise<T>((resolve, reject) => {
 		const req = (isHttps ? https : http).request(
 			url,
@@ -203,12 +276,7 @@ async function kubeRequest<T>(
 				method,
 				headers,
 				timeout: timeoutMs,
-				...(isHttps
-					? {
-							ca: caData,
-							rejectUnauthorized: !insecureTls,
-						}
-					: {}),
+				agent,
 			},
 			(res) => {
 				let raw = "";

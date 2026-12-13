@@ -303,6 +303,40 @@ describe("createK8sSandbox", () => {
 		]);
 	});
 
+	it("returns immediately without polling deployment readiness when waitForReady is false", async () => {
+		const { client, calls } = createFakeKubeClient(() => ({}));
+
+		const result = await createK8sSandbox(
+			"Fast Boot",
+			7,
+			{ waitForReady: false },
+			client,
+		);
+		expect(result).toEqual({ id: "k8s:test-sandboxes:vm-fast-boot-7" });
+		expect(calls.some((c) => c.method === "GET")).toBe(false);
+		expect(calls.filter((c) => c.method === "POST")).toHaveLength(3);
+	});
+
+	it("generates distinct random hex suffixes when uniqueId is omitted", async () => {
+		const { client } = createFakeKubeClient(() => ({}));
+
+		const first = await createK8sSandbox(
+			"Same Name",
+			undefined,
+			{ waitForReady: false },
+			client,
+		);
+		const second = await createK8sSandbox(
+			"Same Name",
+			undefined,
+			{ waitForReady: false },
+			client,
+		);
+		expect(first.id).toMatch(/^k8s:test-sandboxes:vm-same-name-[0-9a-f]{8}$/);
+		expect(second.id).toMatch(/^k8s:test-sandboxes:vm-same-name-[0-9a-f]{8}$/);
+		expect(first.id).not.toBe(second.id);
+	});
+
 	it("rolls back both newly created Deployment and PVC when Service POST fails with 500", async () => {
 		const { client, calls } = createFakeKubeClient((call) => {
 			if (

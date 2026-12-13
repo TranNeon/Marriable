@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import {
 	defaultKubeClient,
 	getKubeConfig,
@@ -29,6 +30,22 @@ import type {
 } from "#/lib/types/sandbox";
 
 const ROLLOUT_WAIT_TIMEOUT_MS = 90_000;
+const POLL_INITIAL_DELAY_MS = 500;
+const POLL_STEP_MS = 500;
+const POLL_MAX_DELAY_MS = 2_000;
+const PVC_STATUS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+interface PvcStatusCacheEntry {
+	storageSize: string | null;
+	storageBound: boolean;
+	expiresAt: number;
+}
+
+const pvcStatusCache = new Map<string, PvcStatusCacheEntry>();
+
+export function clearPvcStatusCache(): void {
+	pvcStatusCache.clear();
+}
 
 async function waitForDeploymentReady(
 	namespace: string,
@@ -37,6 +54,8 @@ async function waitForDeploymentReady(
 	client: KubeClient = defaultKubeClient,
 ): Promise<boolean> {
 	const deadline = Date.now() + timeoutMs;
+	let delayMs = POLL_INITIAL_DELAY_MS;
+
 	while (Date.now() < deadline) {
 		try {
 			const deploy = await client.request<K8sDeployment>(
@@ -51,10 +70,39 @@ async function waitForDeploymentReady(
 			) {
 				return true;
 			}
-		} catch {
-			// Keep polling until deadline
+			const failedCondition = deploy.status?.conditions?.find(
+				(cond) =>
+					(cond.type === "Progressing" &&
+						cond.status === "False" &&
+						cond.reason === "ProgressDeadlineExceeded") ||
+					(cond.type === "ReplicaFailure" && cond.status === "True"),
+			);
+			if (failedCondition) {
+				console.warn(
+					`[k8s] Deployment "${namespace}/${name}" rollout failed (${failedCondition.reason ?? failedCondition.type}): ${failedCondition.message ?? "no details"}`,
+				);
+				return false;
+			}
+		} catch (err) {
+			if (
+				err instanceof KubeApiError &&
+				(err.status === 404 || err.status === 401 || err.status === 403)
+			) {
+				console.warn(
+					`[k8s] Aborting rollout wait for "${namespace}/${name}" after HTTP ${err.status}: ${err.message}`,
+				);
+				return false;
+			}
+			// Keep polling on transient errors until deadline
 		}
-		await new Promise((resolve) => setTimeout(resolve, 1000));
+		const remainingMs = deadline - Date.now();
+		if (remainingMs <= 0) {
+			break;
+		}
+		await new Promise((resolve) =>
+			setTimeout(resolve, Math.min(delayMs, remainingMs)),
+		);
+		delayMs = Math.min(delayMs + POLL_STEP_MS, POLL_MAX_DELAY_MS);
 	}
 	console.warn(
 		`[k8s] Deployment "${namespace}/${name}" did not become ready within ${timeoutMs}ms`,
@@ -67,6 +115,21 @@ async function fetchPvcStatus(
 	vmName: string,
 	client: KubeClient = defaultKubeClient,
 ): Promise<{ storageSize: string | null; storageBound: boolean }> {
+	const useCache = client === defaultKubeClient;
+	const cacheKey = `${namespace}/${vmName}`;
+	if (useCache) {
+		const cached = pvcStatusCache.get(cacheKey);
+		if (cached) {
+			if (Date.now() < cached.expiresAt) {
+				return {
+					storageSize: cached.storageSize,
+					storageBound: cached.storageBound,
+				};
+			}
+			pvcStatusCache.delete(cacheKey);
+		}
+	}
+
 	try {
 		const pvc = await client.request<K8sPvc>(
 			"GET",
@@ -76,9 +139,17 @@ async function fetchPvcStatus(
 			pvc.status?.capacity?.storage ||
 			pvc.spec?.resources?.requests?.storage ||
 			null;
+		const storageBound = pvc.status?.phase === "Bound";
+		if (useCache && storageBound) {
+			pvcStatusCache.set(cacheKey, {
+				storageSize,
+				storageBound,
+				expiresAt: Date.now() + PVC_STATUS_CACHE_TTL_MS,
+			});
+		}
 		return {
 			storageSize,
-			storageBound: pvc.status?.phase === "Bound",
+			storageBound,
 		};
 	} catch {
 		return { storageSize: null, storageBound: false };
@@ -88,7 +159,7 @@ async function fetchPvcStatus(
 export async function createK8sSandbox(
 	projectName: string,
 	uniqueId?: string | number,
-	options?: { reuseName?: string },
+	options?: { reuseName?: string; waitForReady?: boolean },
 	client: KubeClient = defaultKubeClient,
 ): Promise<{ id: string }> {
 	const {
@@ -104,7 +175,9 @@ export async function createK8sSandbox(
 	if (options?.reuseName) {
 		name = options.reuseName;
 	} else {
-		const suffix = sanitizeK8sName(String(uniqueId ?? Date.now().toString(36)));
+		const suffix = sanitizeK8sName(
+			String(uniqueId ?? crypto.randomBytes(4).toString("hex")),
+		);
 		const base = sanitizeK8sName(projectName) || "sandbox";
 		name = `vm-${base}-${suffix}`.slice(0, 52).replace(/-+$/, "");
 	}
@@ -183,12 +256,14 @@ export async function createK8sSandbox(
 		throw err;
 	}
 
-	await waitForDeploymentReady(
-		namespace,
-		name,
-		ROLLOUT_WAIT_TIMEOUT_MS,
-		client,
-	);
+	if (options?.waitForReady !== false) {
+		await waitForDeploymentReady(
+			namespace,
+			name,
+			ROLLOUT_WAIT_TIMEOUT_MS,
+			client,
+		);
+	}
 
 	return { id: encodeK8sContainerId(namespace, name) };
 }
@@ -346,6 +421,7 @@ export async function deleteK8sVm(
 	if (!parsed) return;
 	const { namespace, name } = parsed;
 	const deletePvc = options?.deletePvc ?? true;
+	pvcStatusCache.delete(`${namespace}/${name}`);
 
 	const paths = [
 		`/apis/apps/v1/namespaces/${namespace}/deployments/${name}`,
