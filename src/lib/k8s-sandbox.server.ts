@@ -1,7 +1,13 @@
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
-import type { VmLifecycleInfo, VmState } from "./mcp-client.server";
+import type {
+	K8sClusterHealth,
+	PublishedK8sServiceInfo,
+	VmLifecycleInfo,
+	VmState,
+} from "#/lib/types/sandbox";
+export type { K8sClusterHealth, PublishedK8sServiceInfo };
 
 const K8S_ID_PREFIX = "k8s:";
 const DEFAULT_KUBE_NAMESPACE = "marriable-sandboxes";
@@ -905,15 +911,6 @@ export async function getK8sContainersStateMap(
 	return result;
 }
 
-export interface PublishedK8sServiceInfo {
-	serviceName: string;
-	subdomain: string;
-	hostname: string;
-	targetPort: number;
-	vmName: string;
-	projectId: string;
-}
-
 interface K8sServiceObj {
 	metadata?: {
 		name?: string;
@@ -1077,15 +1074,6 @@ export async function listPublishedK8sServicesForProject(
 		vmName: svc.metadata?.labels?.["marriable.dev/vm"] ?? "",
 		projectId: svc.metadata?.labels?.["marriable.dev/project-id"] ?? "",
 	}));
-}
-
-export interface K8sClusterHealth {
-	ok: boolean;
-	mode: "in-cluster" | "external";
-	namespace: string;
-	apiReachable: boolean;
-	gatewayReady: boolean;
-	message: string;
 }
 
 export async function checkK8sClusterHealth(): Promise<K8sClusterHealth> {

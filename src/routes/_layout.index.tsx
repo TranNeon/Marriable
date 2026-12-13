@@ -26,7 +26,7 @@ export default function App() {
 							Go Faster With Marriable
 						</h1>
 						<p className="mt-8 text-lg font-medium text-pretty text-gray-500 sm:text-xl/8">
-							Web App solutions for all bussiness
+							Web App solutions for all businesses
 						</p>
 						<div className="mt-10 flex items-center justify-center gap-x-6">
 							<Button asChild size="lg">

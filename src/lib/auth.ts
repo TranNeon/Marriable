@@ -1,8 +1,8 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
+import * as schema from "#/db/auth-schema";
 import { db } from "#/index"; // your drizzle instance
-import * as schema from "@/db/auth-schema";
 
 const defaultTrustedOrigins = [
 	"http://localhost:3000",

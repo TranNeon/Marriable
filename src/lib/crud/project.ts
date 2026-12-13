@@ -1,13 +1,9 @@
-import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
-import { and, desc, eq } from "drizzle-orm";
+import { createServerFn } from "@tanstack/react-start";
 import * as z from "zod";
-import { project } from "#/db/schema";
-import { db } from "#/index";
 import { authMiddleware } from "#/lib/authMiddleware";
 import { cleanupPublishedSubdomainsForProject } from "#/lib/cloudflare-publish.server";
 import {
 	createContainer,
-	getContainerAcessURL,
 	getContainersStateMap,
 	getVmStatus,
 	recreateVm,
@@ -15,9 +11,16 @@ import {
 	startVm,
 	stopAndRemoveContainer,
 	stopVm,
-	type VmLifecycleInfo,
-	type VmState,
-} from "../mcp-client.server";
+} from "#/lib/mcp-client.server";
+import {
+	deleteProjectForUser,
+	findContainerIdForProject,
+	findProjectByIdForUser,
+	insertProject,
+	listProjectsForUser,
+	updateProjectContainer,
+} from "#/lib/repositories/project.repo";
+import type { VmLifecycleInfo, VmState } from "#/lib/types/sandbox";
 
 const createProjectSchema = z.object({
 	name: z.string().trim().min(1, "Project name is required").max(255),
@@ -29,18 +32,11 @@ export const createProjectFn = createServerFn({ method: "POST" })
 	.handler(async ({ data, context }) => {
 		const container = await createContainer(data.name);
 		try {
-			const [created] = await db
-				.insert(project)
-				.values({
-					name: data.name,
-					userId: context.user.id,
-					attachedContainer: container.id,
-				})
-				.returning({
-					id: project.id,
-					name: project.name,
-				});
-			return created;
+			return await insertProject({
+				name: data.name,
+				userId: context.user.id,
+				attachedContainer: container.id,
+			});
 		} catch (err) {
 			try {
 				await stopAndRemoveContainer(container.id);
@@ -54,16 +50,7 @@ export const createProjectFn = createServerFn({ method: "POST" })
 export const getProjectsFn = createServerFn({ method: "GET" })
 	.middleware([authMiddleware])
 	.handler(async ({ context }) => {
-		const rows = await db
-			.select({
-				id: project.id,
-				name: project.name,
-				attachedContainer: project.attachedContainer,
-			})
-			.from(project)
-			.where(eq(project.userId, context.user.id))
-			.orderBy(desc(project.id));
-
+		const rows = await listProjectsForUser(context.user.id);
 		const stateMap = await getContainersStateMap(
 			rows.map((r) => r.attachedContainer),
 		);
@@ -83,7 +70,10 @@ export const delProjectFn = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
 	.inputValidator(delProjectSchema)
 	.handler(async ({ data, context }) => {
-		const containerId = await getAssociatedContainer(data.id, context.user.id);
+		const containerId = await findContainerIdForProject(
+			data.id,
+			context.user.id,
+		);
 		if (!containerId) {
 			throw new Error("Project not found or access denied");
 		}
@@ -104,35 +94,9 @@ export const delProjectFn = createServerFn({ method: "POST" })
 			}
 		}
 
-		await db
-			.delete(project)
-			.where(and(eq(project.id, data.id), eq(project.userId, context.user.id)));
+		await deleteProjectForUser(data.id, context.user.id);
 
 		return "ok";
-	});
-
-export const getAssociatedContainer = createServerOnlyFn(
-	async (prjId: number, userId?: string): Promise<string | null> => {
-		const condition = userId
-			? and(eq(project.id, prjId), eq(project.userId, userId))
-			: eq(project.id, prjId);
-		const result = await db
-			.select({ containerId: project.attachedContainer })
-			.from(project)
-			.where(condition);
-		return result[0]?.containerId ?? null;
-	},
-);
-
-const getContainerAcessURLSchema = z.object({
-	projId: z.int(),
-});
-
-export const getContainerAcessURLFn = createServerFn({ method: "GET" })
-	.middleware([authMiddleware])
-	.inputValidator(getContainerAcessURLSchema)
-	.handler(async ({ data: { projId }, context }) => {
-		return await getContainerAcessURL(projId, context.user.id);
 	});
 
 const vmProjectSchema = z.object({
@@ -171,15 +135,7 @@ export const recreateVmFn = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
 	.inputValidator(vmProjectSchema)
 	.handler(async ({ data: { projId }, context }): Promise<VmLifecycleInfo> => {
-		const [row] = await db
-			.select({
-				id: project.id,
-				name: project.name,
-				attachedContainer: project.attachedContainer,
-			})
-			.from(project)
-			.where(and(eq(project.id, projId), eq(project.userId, context.user.id)));
-
+		const row = await findProjectByIdForUser(projId, context.user.id);
 		if (!row) {
 			throw new Error("Project not found or access denied");
 		}
@@ -190,10 +146,7 @@ export const recreateVmFn = createServerFn({ method: "POST" })
 			row.attachedContainer,
 		);
 
-		await db
-			.update(project)
-			.set({ attachedContainer: newContainerId })
-			.where(and(eq(project.id, row.id), eq(project.userId, context.user.id)));
+		await updateProjectContainer(row.id, context.user.id, newContainerId);
 
 		return info;
 	});

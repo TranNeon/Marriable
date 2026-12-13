@@ -5,7 +5,14 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { createServerOnlyFn } from "@tanstack/react-start";
 import type Docker from "dockerode";
 import type { ChatCompletionTool } from "openai/resources/index.mjs";
-import { getAssociatedContainer } from "./crud/project";
+import { findContainerIdForProject } from "#/lib/repositories/project.repo";
+import type {
+	SandboxProvider,
+	VmLifecycleInfo,
+	VmState,
+} from "#/lib/types/sandbox";
+export type { SandboxProvider, VmLifecycleInfo, VmState };
+
 import {
 	createK8sSandbox,
 	deleteK8sVm,
@@ -33,8 +40,6 @@ const TOOL_OUTPUT_MAX_CHARS = 3000;
 const TOOL_OUTPUT_HEAD_CHARS = 1000;
 const TOOL_OUTPUT_TAIL_CHARS = 2000;
 
-export type SandboxProvider = "kubernetes" | "docker";
-
 export function getSandboxProvider(): SandboxProvider {
 	const explicit = process.env.SANDBOX_PROVIDER?.toLowerCase();
 	if (explicit === "kubernetes" || explicit === "k8s") return "kubernetes";
@@ -43,30 +48,6 @@ export function getSandboxProvider(): SandboxProvider {
 		return "kubernetes";
 	}
 	return "docker";
-}
-
-export type VmState =
-	| "running"
-	| "stopped"
-	| "paused"
-	| "restarting"
-	| "missing"
-	| "error";
-
-export interface VmLifecycleInfo {
-	state: VmState;
-	containerId: string | null;
-	accessUrl: string | null;
-	hostname?: string | null;
-	startedAt: string | null;
-	lastActiveAt: number | null;
-	image: string | null;
-	memoryLimitMb: number | null;
-	storageSize?: string | null;
-	storageBound?: boolean;
-	provider?: SandboxProvider;
-	nodeName?: string | null;
-	error?: string;
 }
 
 interface McpCacheEntry {
@@ -179,11 +160,7 @@ async function lookupAssociatedContainer(
 	prjId: number,
 	userId?: string,
 ): Promise<string | null> {
-	const fn = getAssociatedContainer as (
-		prjId: number,
-		userId?: string,
-	) => Promise<string | null>;
-	return fn(prjId, userId);
+	return findContainerIdForProject(prjId, userId);
 }
 
 async function mcpConnect(mcp_url: string, name?: string): Promise<Client> {

@@ -1,6 +1,6 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
+import { authClient } from "#/lib/auth-client"; // import the auth client
 import { getSession } from "#/lib/auth-session";
-import { authClient } from "@/lib/auth-client"; // import the auth client
 
 export const Route = createFileRoute("/_layout/dashboard")({
 	component: RouteComponent,

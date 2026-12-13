@@ -1,5 +1,5 @@
 import type { ChatCompletionTool } from "openai/resources/index.mjs";
-import { getAssociatedContainer } from "./crud/project";
+import { findContainerIdForProject } from "#/lib/repositories/project.repo";
 import {
 	deletePublishedK8sService,
 	getKubeConfig,
@@ -37,13 +37,17 @@ export interface PublishConfig {
 	baseDomain: string;
 }
 
+export function getPublishBaseDomain(): string {
+	return (
+		process.env.PUBLISH_BASE_DOMAIN?.trim() || "neonesta.me"
+	).toLowerCase();
+}
+
 export function getPublishConfig(): PublishConfig {
 	const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim() || "";
 	const zoneId = process.env.CLOUDFLARE_ZONE_ID?.trim() || "";
 	const tunnelId = process.env.CLOUDFLARE_TUNNEL_ID?.trim() || "";
-	const baseDomain = (
-		process.env.PUBLISH_BASE_DOMAIN?.trim() || "neonesta.me"
-	).toLowerCase();
+	const baseDomain = getPublishBaseDomain();
 
 	if (!apiToken || !zoneId || !tunnelId) {
 		throw new Error(
@@ -54,11 +58,22 @@ export function getPublishConfig(): PublishConfig {
 	return { apiToken, zoneId, tunnelId, baseDomain };
 }
 
-export function normalizeAndValidateSubdomain(raw: string): string {
+function escapeRegExp(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function normalizeAndValidateSubdomain(
+	raw: string,
+	baseDomain = getPublishBaseDomain(),
+): string {
+	const domainSuffixPattern = new RegExp(
+		`\\.${escapeRegExp(baseDomain)}$`,
+		"i",
+	);
 	const cleaned = raw
 		.trim()
 		.toLowerCase()
-		.replace(/\.neonesta\.me$/i, "")
+		.replace(domainSuffixPattern, "")
 		.replace(/[^a-z0-9-]/g, "-")
 		.replace(/-+/g, "-")
 		.replace(/^-|-$/g, "");
@@ -215,7 +230,7 @@ export async function publishSubdomainForProject(params: {
 		);
 	}
 
-	const containerId = await getAssociatedContainer(prjId, userId);
+	const containerId = await findContainerIdForProject(prjId, userId);
 	if (!containerId) {
 		throw new Error("Project sandbox not found or access denied.");
 	}
@@ -227,7 +242,10 @@ export async function publishSubdomainForProject(params: {
 	}
 
 	const cfg = getPublishConfig();
-	const subdomain = normalizeAndValidateSubdomain(params.subdomain);
+	const subdomain = normalizeAndValidateSubdomain(
+		params.subdomain,
+		cfg.baseDomain,
+	);
 	const hostname = `${subdomain}.${cfg.baseDomain}`;
 
 	// 1. Register/update the K8s ClusterIP Service pub-<subdomain> -> pod:<port>
@@ -269,7 +287,7 @@ export async function unpublishSubdomainForProject(params: {
 	subdomain: string;
 }): Promise<{ hostname: string; removed: boolean }> {
 	const { prjId, userId } = params;
-	const containerId = await getAssociatedContainer(prjId, userId);
+	const containerId = await findContainerIdForProject(prjId, userId);
 	if (!containerId) {
 		throw new Error("Project sandbox not found or access denied.");
 	}
@@ -281,7 +299,10 @@ export async function unpublishSubdomainForProject(params: {
 	}
 
 	const cfg = getPublishConfig();
-	const subdomain = normalizeAndValidateSubdomain(params.subdomain);
+	const subdomain = normalizeAndValidateSubdomain(
+		params.subdomain,
+		cfg.baseDomain,
+	);
 	const hostname = `${subdomain}.${cfg.baseDomain}`;
 
 	const k8sRemoved = await deletePublishedK8sService({
@@ -322,50 +343,53 @@ export async function cleanupPublishedSubdomainsForProject(
 	}
 }
 
-export const PUBLISH_AI_TOOLS: ChatCompletionTool[] = [
-	{
-		type: "function",
-		function: {
-			name: "publish_subdomain",
-			description:
-				"Expose a web application running inside this project's sandbox on a public HTTPS subdomain at https://<subdomain>.neonesta.me via Cloudflare Tunnel. Ensure the server inside the sandbox is listening on 0.0.0.0:<port> (e.g. port 8000, 3000, or 5173; never port 8080) before calling this tool.",
-			parameters: {
-				type: "object",
-				properties: {
-					subdomain: {
-						type: "string",
-						description:
-							"Short lowercase DNS subdomain label (1-40 chars, letters/digits/hyphens), e.g. 'pomodoro' for https://pomodoro.neonesta.me",
+export function buildPublishAiTools(
+	baseDomain = getPublishBaseDomain(),
+): ChatCompletionTool[] {
+	return [
+		{
+			type: "function",
+			function: {
+				name: "publish_subdomain",
+				description: `Expose a web application running inside this project's sandbox on a public HTTPS subdomain at https://<subdomain>.${baseDomain} via Cloudflare Tunnel. Ensure the server inside the sandbox is listening on 0.0.0.0:<port> (e.g. port 8000, 3000, or 5173; never port 8080) before calling this tool.`,
+				parameters: {
+					type: "object",
+					properties: {
+						subdomain: {
+							type: "string",
+							description: `Short lowercase DNS subdomain label (1-40 chars, letters/digits/hyphens), e.g. 'pomodoro' for https://pomodoro.${baseDomain}`,
+						},
+						port: {
+							type: "integer",
+							description:
+								"TCP port inside the sandbox where the hosted webpage/server is listening on 0.0.0.0 (e.g. 8000, 3000, 5173). Must not be 8080.",
+						},
 					},
-					port: {
-						type: "integer",
-						description:
-							"TCP port inside the sandbox where the hosted webpage/server is listening on 0.0.0.0 (e.g. 8000, 3000, 5173). Must not be 8080.",
-					},
+					required: ["subdomain", "port"],
 				},
-				required: ["subdomain", "port"],
 			},
 		},
-	},
-	{
-		type: "function",
-		function: {
-			name: "unpublish_subdomain",
-			description:
-				"Remove a previously published https://<subdomain>.neonesta.me public route for this project.",
-			parameters: {
-				type: "object",
-				properties: {
-					subdomain: {
-						type: "string",
-						description: "The subdomain label to unpublish, e.g. 'pomodoro'",
+		{
+			type: "function",
+			function: {
+				name: "unpublish_subdomain",
+				description: `Remove a previously published https://<subdomain>.${baseDomain} public route for this project.`,
+				parameters: {
+					type: "object",
+					properties: {
+						subdomain: {
+							type: "string",
+							description: "The subdomain label to unpublish, e.g. 'pomodoro'",
+						},
 					},
+					required: ["subdomain"],
 				},
-				required: ["subdomain"],
 			},
 		},
-	},
-];
+	];
+}
+
+export const PUBLISH_AI_TOOLS: ChatCompletionTool[] = buildPublishAiTools();
 
 const PLATFORM_TOOL_NAMES = new Set(
 	PUBLISH_AI_TOOLS.map((t) => (t.type === "function" ? t.function.name : "")),

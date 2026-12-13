@@ -11,3 +11,17 @@ export const authMiddleware = createMiddleware().server(async ({ next }) => {
 		context: { user: session.user },
 	});
 });
+
+export const apiAuthMiddleware = createMiddleware().server(async ({ next }) => {
+	const headers = getRequestHeaders();
+	const session = await auth.api.getSession({ headers });
+	if (!session) {
+		return new Response(JSON.stringify({ error: "Unauthorized" }), {
+			status: 401,
+			headers: { "Content-Type": "application/json" },
+		});
+	}
+	return await next({
+		context: { user: session.user },
+	});
+});
