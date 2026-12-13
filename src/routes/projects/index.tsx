@@ -10,6 +10,7 @@ import {
 	delProjectFn,
 	getProjectsFn,
 } from "#/lib/crud/project";
+import { getVmStatusBadge } from "#/lib/vm-status-ui";
 
 export const Route = createFileRoute("/projects/")({
 	component: RouteComponent,
@@ -102,6 +103,7 @@ function RouteComponent() {
 				{projects?.map((project) => {
 					const isDeleting =
 						deleteMutation.isPending && deleteMutation.variables === project.id;
+					const badge = getVmStatusBadge(project.vmState);
 
 					return (
 						// biome-ignore lint/a11y/useSemanticElements: card container holds a nested Delete button
@@ -141,32 +143,12 @@ function RouteComponent() {
 								<div className="flex items-center justify-between text-gray-500">
 									<div className="flex items-center gap-2">
 										<span
-											className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-												project.vmState === "running"
-													? "bg-emerald-100 text-emerald-700"
-													: project.vmState === "stopped" ||
-															project.vmState === "paused"
-														? "bg-slate-100 text-slate-600"
-														: "bg-red-100 text-red-700"
-											}`}
+											className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${badge.cardPill}`}
 										>
 											<span
-												className={`size-1.5 rounded-full ${
-													project.vmState === "running"
-														? "bg-emerald-500"
-														: project.vmState === "stopped" ||
-																project.vmState === "paused"
-															? "bg-slate-400"
-															: "bg-red-500"
-												}`}
+												className={`size-1.5 rounded-full ${badge.cardDot}`}
 											/>
-											{project.vmState === "running"
-												? "Running"
-												: project.vmState === "stopped"
-													? "Stopped"
-													: project.vmState === "paused"
-														? "Paused"
-														: "Missing"}
+											{badge.shortLabel}
 										</span>
 									</div>
 
