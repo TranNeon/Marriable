@@ -18,19 +18,8 @@
  *     without making any modifications.
  */
 
-import { spawnSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
-
-function loadDotEnv(filePath) {
-	if (!fs.existsSync(filePath)) return;
-	for (const line of fs.readFileSync(filePath, "utf8").split(/\r?\n/)) {
-		const m = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-		if (m && process.env[m[1]] === undefined) {
-			process.env[m[1]] = m[2].trim();
-		}
-	}
-}
+import { loadDotEnv, runKubectl } from "./lib/k8s-cli.mjs";
 
 function parseArgs(argv) {
 	const opts = {
@@ -64,40 +53,14 @@ function parseArgs(argv) {
 	return opts;
 }
 
-function runKubectl(opts, args, { allowFailure = false } = {}) {
-	const fullArgs = opts.context ? ["--context", opts.context, ...args] : args;
-	let res;
-	if (opts.sshHost) {
-		const quoted = fullArgs
-			.map((a) => `'${String(a).replace(/'/g, "'\\''")}'`)
-			.join(" ");
-		res = spawnSync(
-			"ssh",
-			["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", opts.sshHost, `kubectl ${quoted}`],
-			{ encoding: "utf8", windowsHide: true },
-		);
-	} else {
-		res = spawnSync("kubectl", fullArgs, { encoding: "utf8", windowsHide: true });
-	}
-
-	if (res.status !== 0 && !allowFailure) {
-		throw new Error(
-			`kubectl ${args.join(" ")} failed (exit ${res.status}): ${(res.stderr || res.stdout || "").trim()}`,
-		);
-	}
-	return {
-		ok: res.status === 0,
-		stdout: (res.stdout || "").trim(),
-		stderr: (res.stderr || "").trim(),
-	};
-}
-
 async function cleanupCloudflareDns(opts) {
 	const token = process.env.CLOUDFLARE_API_TOKEN?.trim();
 	const zoneId = process.env.CLOUDFLARE_ZONE_ID?.trim();
 	const tunnelId = process.env.CLOUDFLARE_TUNNEL_ID?.trim();
 	if (!token || !zoneId || !tunnelId) {
-		console.log("[k8s:cleanup] Skipping Cloudflare DNS cleanup (CLOUDFLARE_* env vars not set).");
+		console.log(
+			"[k8s:cleanup] Skipping Cloudflare DNS cleanup (CLOUDFLARE_* env vars not set).",
+		);
 		return;
 	}
 
@@ -108,19 +71,27 @@ async function cleanupCloudflareDns(opts) {
 	);
 	const body = await res.json();
 	if (!res.ok || !body.success) {
-		console.warn("[k8s:cleanup] Warning: failed to list Cloudflare DNS records.");
+		console.warn(
+			"[k8s:cleanup] Warning: failed to list Cloudflare DNS records.",
+		);
 		return;
 	}
 
-	const managed = (body.result || []).filter((r) => r.content === expectedTarget);
+	const managed = (body.result || []).filter(
+		(r) => r.content === expectedTarget,
+	);
 	if (managed.length === 0) {
-		console.log("[k8s:cleanup] No Marriable-managed Cloudflare DNS CNAMEs found.");
+		console.log(
+			"[k8s:cleanup] No Marriable-managed Cloudflare DNS CNAMEs found.",
+		);
 		return;
 	}
 
 	for (const rec of managed) {
 		if (opts.dryRun) {
-			console.log(`[dry-run] Would delete Cloudflare DNS CNAME: ${rec.name} -> ${rec.content}`);
+			console.log(
+				`[dry-run] Would delete Cloudflare DNS CNAME: ${rec.name} -> ${rec.content}`,
+			);
 		} else {
 			const del = await fetch(
 				`https://api.cloudflare.com/client/v4/zones/${zoneId}/dns_records/${rec.id}`,
@@ -145,14 +116,18 @@ async function main() {
 
 	console.log(`[k8s:cleanup] Target cluster : ${targetLabel}`);
 	console.log(`[k8s:cleanup] Namespace      : ${opts.namespace}`);
-	console.log(`[k8s:cleanup] Mode           : ${opts.all ? "FULL TEARDOWN (--all)" : "Sandboxes & published routes only"}${opts.dryRun ? " [DRY-RUN]" : ""}`);
+	console.log(
+		`[k8s:cleanup] Mode           : ${opts.all ? "FULL TEARDOWN (--all)" : "Sandboxes & published routes only"}${opts.dryRun ? " [DRY-RUN]" : ""}`,
+	);
 
 	// 1. Check namespace exists
 	const nsCheck = runKubectl(opts, ["get", "namespace", opts.namespace], {
 		allowFailure: true,
 	});
 	if (!nsCheck.ok) {
-		console.log(`[k8s:cleanup] Namespace "${opts.namespace}" does not exist. Nothing in K8s to clean.`);
+		console.log(
+			`[k8s:cleanup] Namespace "${opts.namespace}" does not exist. Nothing in K8s to clean.`,
+		);
 	} else {
 		// Inspect what managed workloads currently exist
 		const managedList = runKubectl(
@@ -169,7 +144,9 @@ async function main() {
 			],
 			{ allowFailure: true },
 		);
-		const managedItems = managedList.stdout ? managedList.stdout.split(/\r?\n/).filter(Boolean) : [];
+		const managedItems = managedList.stdout
+			? managedList.stdout.split(/\r?\n/).filter(Boolean)
+			: [];
 		console.log(
 			`[k8s:cleanup] Found ${managedItems.length} managed sandbox/published K8s resource(s):`,
 			managedItems.length ? managedItems.join(", ") : "(none)",
@@ -179,10 +156,19 @@ async function main() {
 			if (opts.all) {
 				const allList = runKubectl(
 					opts,
-					["-n", opts.namespace, "get", "deployments,services,pvc,configmaps,secrets,sa,roles,rolebindings", "-o", "name"],
+					[
+						"-n",
+						opts.namespace,
+						"get",
+						"deployments,services,pvc,configmaps,secrets,sa,roles,rolebindings",
+						"-o",
+						"name",
+					],
 					{ allowFailure: true },
 				);
-				console.log(`[dry-run] Would delete namespace "${opts.namespace}" containing:\n${allList.stdout}`);
+				console.log(
+					`[dry-run] Would delete namespace "${opts.namespace}" containing:\n${allList.stdout}`,
+				);
 			} else if (managedItems.length > 0) {
 				console.log(`[dry-run] Would delete: ${managedItems.join(", ")}`);
 			}
@@ -194,7 +180,9 @@ async function main() {
 				"--ignore-not-found=true",
 				"--wait=true",
 			]);
-			console.log(delNs.stdout || `[k8s:cleanup] Deleted namespace "${opts.namespace}".`);
+			console.log(
+				delNs.stdout || `[k8s:cleanup] Deleted namespace "${opts.namespace}".`,
+			);
 		} else if (managedItems.length > 0) {
 			const delManaged = runKubectl(opts, [
 				"-n",
@@ -214,10 +202,15 @@ async function main() {
 		await cleanupCloudflareDns(opts);
 	}
 
-	console.log(`[k8s:cleanup] Done${opts.dryRun ? " (dry-run, no changes made)" : ""}.`);
+	console.log(
+		`[k8s:cleanup] Done${opts.dryRun ? " (dry-run, no changes made)" : ""}.`,
+	);
 }
 
 main().catch((err) => {
-	console.error("[k8s:cleanup] ERROR:", err instanceof Error ? err.message : err);
+	console.error(
+		"[k8s:cleanup] ERROR:",
+		err instanceof Error ? err.message : err,
+	);
 	process.exit(1);
 });

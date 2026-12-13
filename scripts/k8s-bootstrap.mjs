@@ -17,16 +17,18 @@
  *   pnpm k8s:bootstrap -- --ssh master --cf-creds /path/to/tunnel.json
  */
 
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { loadDotEnv, runKubectl } from "./lib/k8s-cli.mjs";
 
 function parseArgs(argv) {
 	const opts = {
 		sshHost: process.env.KUBE_BOOTSTRAP_SSH || "",
 		context: process.env.KUBE_CONTEXT || "",
 		namespace: process.env.KUBE_NAMESPACE || "marriable-sandboxes",
-		publishDomain: (process.env.PUBLISH_BASE_DOMAIN || "neonesta.me").toLowerCase(),
+		publishDomain: (
+			process.env.PUBLISH_BASE_DOMAIN || "neonesta.me"
+		).toLowerCase(),
 		serviceType: process.env.GATEWAY_SERVICE_TYPE || "NodePort",
 		nodePort: Number(process.env.GATEWAY_NODE_PORT || 30080),
 		cfCredsFile: "",
@@ -45,13 +47,18 @@ function parseArgs(argv) {
 		else if (a === "--namespace" && argv[i + 1]) opts.namespace = argv[++i];
 		else if (a === "--publish-domain" && argv[i + 1])
 			opts.publishDomain = argv[++i].toLowerCase();
-		else if (a === "--service-type" && argv[i + 1]) opts.serviceType = argv[++i];
-		else if (a === "--node-port" && argv[i + 1]) opts.nodePort = Number(argv[++i]);
+		else if (a === "--service-type" && argv[i + 1])
+			opts.serviceType = argv[++i];
+		else if (a === "--node-port" && argv[i + 1])
+			opts.nodePort = Number(argv[++i]);
 		else if (a === "--cf-creds" && argv[i + 1]) opts.cfCredsFile = argv[++i];
 		else if (a === "--tunnel-id" && argv[i + 1]) opts.tunnelId = argv[++i];
-		else if (a === "--storage-class" && argv[i + 1]) opts.storageClass = argv[++i];
-		else if (a === "--storage-size" && argv[i + 1]) opts.storageSize = argv[++i];
-		else if (a === "--skip-storage-provisioner") opts.skipStorageProvisioner = true;
+		else if (a === "--storage-class" && argv[i + 1])
+			opts.storageClass = argv[++i];
+		else if (a === "--storage-size" && argv[i + 1])
+			opts.storageSize = argv[++i];
+		else if (a === "--skip-storage-provisioner")
+			opts.skipStorageProvisioner = true;
 		else if (a === "--no-env") opts.writeEnv = false;
 		else if (a === "--env-file" && argv[i + 1])
 			opts.envFile = path.resolve(process.cwd(), argv[++i]);
@@ -75,58 +82,19 @@ function parseArgs(argv) {
 	return opts;
 }
 
-function loadDotEnv(filePath) {
-	if (!fs.existsSync(filePath)) return;
-	for (const line of fs.readFileSync(filePath, "utf8").split(/\r?\n/)) {
-		const m = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-		if (m && process.env[m[1]] === undefined) {
-			process.env[m[1]] = m[2].trim();
-		}
-	}
-}
-
-function runKubectl(opts, args, { stdin, allowFailure = false } = {}) {
-	const fullArgs = opts.context ? ["--context", opts.context, ...args] : args;
-
-	let res;
-	if (opts.sshHost) {
-		const quoted = fullArgs
-			.map((a) => `'${String(a).replace(/'/g, "'\\''")}'`)
-			.join(" ");
-		res = spawnSync(
-			"ssh",
-			["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", opts.sshHost, `kubectl ${quoted}`],
-			{
-				input: stdin,
-				encoding: "utf8",
-				windowsHide: true,
-			},
-		);
-	} else {
-		res = spawnSync("kubectl", fullArgs, {
-			input: stdin,
-			encoding: "utf8",
-			windowsHide: true,
-		});
-	}
-
-	if (res.status !== 0 && !allowFailure) {
-		throw new Error(
-			`kubectl ${args.join(" ")} failed (exit ${res.status}): ${(res.stderr || res.stdout || "").trim()}`,
-		);
-	}
-	return {
-		ok: res.status === 0,
-		stdout: (res.stdout || "").trim(),
-		stderr: (res.stderr || "").trim(),
-	};
-}
-
 function detectDnsIp(opts) {
 	for (const svcName of ["kube-dns", "coredns"]) {
 		const r = runKubectl(
 			opts,
-			["-n", "kube-system", "get", "svc", svcName, "-o", "jsonpath={.spec.clusterIP}"],
+			[
+				"-n",
+				"kube-system",
+				"get",
+				"svc",
+				svcName,
+				"-o",
+				"jsonpath={.spec.clusterIP}",
+			],
 			{ allowFailure: true },
 		);
 		if (r.ok && r.stdout && /^\d+\.\d+\.\d+\.\d+$/.test(r.stdout)) {
@@ -516,7 +484,13 @@ async function main() {
 	console.log(applyRes.stdout);
 
 	// Restart sandbox-gateway to pick up any ConfigMap changes cleanly
-	runKubectl(opts, ["-n", opts.namespace, "rollout", "restart", "deploy/sandbox-gateway"]);
+	runKubectl(opts, [
+		"-n",
+		opts.namespace,
+		"rollout",
+		"restart",
+		"deploy/sandbox-gateway",
+	]);
 	runKubectl(opts, [
 		"-n",
 		opts.namespace,
@@ -594,7 +568,9 @@ async function main() {
 	}
 
 	if (!token) {
-		throw new Error("Timed out waiting for marriable-controller-token Secret to populate.");
+		throw new Error(
+			"Timed out waiting for marriable-controller-token Secret to populate.",
+		);
 	}
 
 	if (opts.writeEnv) {
@@ -622,6 +598,9 @@ async function main() {
 }
 
 main().catch((err) => {
-	console.error("[k8s:bootstrap] ERROR:", err instanceof Error ? err.message : err);
+	console.error(
+		"[k8s:bootstrap] ERROR:",
+		err instanceof Error ? err.message : err,
+	);
 	process.exit(1);
 });

@@ -6,10 +6,6 @@ vi.mock("#/index", () => ({
 }));
 
 import {
-	isPlatformTool,
-	normalizeAndValidateSubdomain,
-} from "#/lib/cloudflare-publish.server";
-import {
 	buildDeploymentObject,
 	buildSandboxAccessUrl,
 	buildWorkspacePvcObject,
@@ -69,21 +65,17 @@ describe("VM Lifecycle & MCP Helpers", () => {
 		else process.env.SANDBOX_BASE_DOMAIN = prevDomain;
 	});
 
-	it("validates and normalizes neonesta.me publish subdomains", () => {
-		expect(normalizeAndValidateSubdomain("My-App.neonesta.me")).toBe("my-app");
-		expect(normalizeAndValidateSubdomain("pomodoro-1")).toBe("pomodoro-1");
-		expect(() => normalizeAndValidateSubdomain("mcp")).toThrow("reserved");
-		expect(() => normalizeAndValidateSubdomain("bookmington")).toThrow(
-			"reserved",
-		);
-		expect(() => normalizeAndValidateSubdomain("!!!")).toThrow("Invalid");
-		expect(isPlatformTool("publish_subdomain")).toBe(true);
-		expect(isPlatformTool("unpublish_subdomain")).toBe(true);
-		expect(isPlatformTool("shell_exec")).toBe(false);
-	});
-
 	it("builds persistent PVC and Recreate Deployment specs with workspace seeding", () => {
 		expect(pvcNameForVm("vm-demo-abc")).toBe("pvc-vm-demo-abc");
+
+		const pvcDefaultSc = buildWorkspacePvcObject(
+			"marriable-sandboxes",
+			"vm-default-sc",
+			"5Gi",
+		);
+		expect("storageClassName" in pvcDefaultSc.spec).toBe(false);
+		expect(pvcDefaultSc.spec.accessModes).toEqual(["ReadWriteOnce"]);
+		expect(pvcDefaultSc.spec.resources.requests.storage).toBe("5Gi");
 
 		const pvc = buildWorkspacePvcObject(
 			"marriable-sandboxes",

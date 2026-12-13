@@ -9,6 +9,8 @@
 		"ignoreUnknown": false,
 		"includes": [
 			"**/src/**/*",
+			"**/scripts/**/*",
+			"!**/scripts/dev-bridge.mjs",
 			"**/.vscode/**/*",
 			"**/index.html",
 			"**/vite.config.ts",

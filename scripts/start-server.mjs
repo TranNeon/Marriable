@@ -86,9 +86,7 @@ function serveStaticFile(req, res, pathname) {
 function buildWebRequest(req, abortSignal) {
 	const protoHeader = req.headers["x-forwarded-proto"];
 	const proto =
-		typeof protoHeader === "string"
-			? protoHeader.split(",")[0].trim()
-			: "http";
+		typeof protoHeader === "string" ? protoHeader.split(",")[0].trim() : "http";
 	const host = req.headers.host || `127.0.0.1:${process.env.PORT || 3000}`;
 	const url = `${proto}://${host}${req.url || "/"}`;
 
@@ -192,7 +190,9 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(port, host, () => {
-	console.log(`[marriable] Production server listening on http://${host}:${port}`);
+	console.log(
+		`[marriable] Production server listening on http://${host}:${port}`,
+	);
 });
 
 function shutdown(signal) {
