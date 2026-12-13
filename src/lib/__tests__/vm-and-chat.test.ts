@@ -17,13 +17,13 @@ import {
 	isK8sContainerId,
 	parseK8sContainerId,
 	pvcNameForVm,
-} from "#/lib/k8s-sandbox.server";
+} from "#/lib/k8s/manifests";
+import { evictMcpClient, truncateToolOutput } from "#/lib/mcp-client.server";
 import {
-	evictMcpClient,
 	getContainersStateMap,
 	getSandboxProvider,
 	touchVmActivity,
-} from "#/lib/mcp-client.server";
+} from "#/lib/sandbox/service.server";
 
 describe("VM Lifecycle & MCP Helpers", () => {
 	it("returns an empty map when given no container IDs", async () => {
@@ -134,18 +134,9 @@ describe("VM Lifecycle & MCP Helpers", () => {
 
 describe("Tool output head+tail truncation contract", () => {
 	it("preserves both head and tail when output exceeds 3000 chars", () => {
-		const HEAD = 1000;
-		const TAIL = 2000;
-		const MAX = 3000;
-		const truncate = (text: string) => {
-			if (text.length <= MAX) return text;
-			const omitted = text.length - HEAD - TAIL;
-			return `${text.slice(0, HEAD)}\n...[truncated ${omitted} chars]...\n${text.slice(-TAIL)}`;
-		};
-
 		const longOut = `${"A".repeat(1500)}MIDDLE_MARKER${"Z".repeat(2500)}ERROR_AT_TAIL`;
-		const result = truncate(longOut);
-		expect(result.startsWith("A".repeat(HEAD))).toBe(true);
+		const result = truncateToolOutput(longOut);
+		expect(result.startsWith("A".repeat(1000))).toBe(true);
 		expect(result.endsWith("ERROR_AT_TAIL")).toBe(true);
 		expect(result).toContain("...[truncated");
 	});

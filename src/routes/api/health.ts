@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { pool } from "#/index";
-import { checkK8sClusterHealth } from "#/lib/k8s-sandbox.server";
-import { getSandboxProvider } from "#/lib/mcp-client.server";
+import { checkK8sClusterHealth } from "#/lib/k8s/vm-lifecycle.server";
+import { getSandboxProvider } from "#/lib/sandbox/service.server";
 
 export const Route = createFileRoute("/api/health")({
 	server: {

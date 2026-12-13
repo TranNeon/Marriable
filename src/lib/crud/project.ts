@@ -3,6 +3,14 @@ import * as z from "zod";
 import { authMiddleware } from "#/lib/authMiddleware";
 import { cleanupPublishedSubdomainsForProject } from "#/lib/cloudflare-publish.server";
 import {
+	deleteProjectForUser,
+	findContainerIdForProject,
+	findProjectByIdForUser,
+	insertProject,
+	listProjectsForUser,
+	updateProjectContainer,
+} from "#/lib/repositories/project.repo";
+import {
 	createContainer,
 	getContainersStateMap,
 	getVmStatus,
@@ -11,15 +19,7 @@ import {
 	startVm,
 	stopAndRemoveContainer,
 	stopVm,
-} from "#/lib/mcp-client.server";
-import {
-	deleteProjectForUser,
-	findContainerIdForProject,
-	findProjectByIdForUser,
-	insertProject,
-	listProjectsForUser,
-	updateProjectContainer,
-} from "#/lib/repositories/project.repo";
+} from "#/lib/sandbox/service.server";
 import type { VmLifecycleInfo, VmState } from "#/lib/types/sandbox";
 
 const createProjectSchema = z.object({

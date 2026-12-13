@@ -7,10 +7,8 @@ vi.mock("#/index", () => ({
 }));
 
 import { PUBLISH_AI_TOOLS } from "#/lib/cloudflare-publish.server";
-import {
-	buildWorkspacePvcObject,
-	checkK8sClusterHealth,
-} from "#/lib/k8s-sandbox.server";
+import { buildWorkspacePvcObject } from "#/lib/k8s/manifests";
+import { checkK8sClusterHealth } from "#/lib/k8s/vm-lifecycle.server";
 import { compactMessagesForLlm } from "#/routes/api/sse/chat";
 
 describe("LLM context compaction", () => {

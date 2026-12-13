@@ -1,12 +1,16 @@
 import type { ChatCompletionTool } from "openai/resources/index.mjs";
-import { findContainerIdForProject } from "#/lib/repositories/project.repo";
+import {
+	defaultKubeClient,
+	getKubeConfig,
+	type KubeClient,
+} from "#/lib/k8s/client.server";
+import { parseK8sContainerId } from "#/lib/k8s/manifests";
 import {
 	deletePublishedK8sService,
-	getKubeConfig,
 	listPublishedK8sServicesForProject,
-	parseK8sContainerId,
 	upsertPublishedK8sService,
-} from "./k8s-sandbox.server";
+} from "#/lib/k8s/publish-service.server";
+import { findContainerIdForProject } from "#/lib/repositories/project.repo";
 
 const RESERVED_SUBDOMAINS = new Set([
 	"www",
@@ -105,13 +109,20 @@ interface CfApiResponse<T> {
 	result: T;
 }
 
+export interface PublishDeps {
+	fetchImpl?: typeof fetch;
+	kubeClient?: KubeClient;
+	findContainerId?: (prjId: number, userId?: string) => Promise<string | null>;
+}
+
 async function cfRequest<T>(
 	cfg: PublishConfig,
 	method: "GET" | "POST" | "PUT" | "DELETE",
 	path: string,
 	body?: unknown,
+	fetchImpl: typeof fetch = fetch,
 ): Promise<T> {
-	const res = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
+	const res = await fetchImpl(`https://api.cloudflare.com/client/v4${path}`, {
 		method,
 		headers: {
 			Authorization: `Bearer ${cfg.apiToken}`,
@@ -134,12 +145,15 @@ async function cfRequest<T>(
 async function upsertCloudflareTunnelCname(
 	cfg: PublishConfig,
 	hostname: string,
+	fetchImpl: typeof fetch = fetch,
 ): Promise<CfDnsRecord> {
 	const target = `${cfg.tunnelId}.cfargotunnel.com`;
 	const existing = await cfRequest<CfDnsRecord[]>(
 		cfg,
 		"GET",
 		`/zones/${cfg.zoneId}/dns_records?name=${encodeURIComponent(hostname)}`,
+		undefined,
+		fetchImpl,
 	);
 
 	if (existing.length > 0) {
@@ -162,6 +176,7 @@ async function upsertCloudflareTunnelCname(
 					proxied: true,
 					comment: "Managed by Marriable AI sandbox publish_subdomain",
 				},
+				fetchImpl,
 			);
 		}
 		return current;
@@ -179,18 +194,22 @@ async function upsertCloudflareTunnelCname(
 			proxied: true,
 			comment: "Managed by Marriable AI sandbox publish_subdomain",
 		},
+		fetchImpl,
 	);
 }
 
 async function deleteCloudflareTunnelCname(
 	cfg: PublishConfig,
 	hostname: string,
+	fetchImpl: typeof fetch = fetch,
 ): Promise<boolean> {
 	const target = `${cfg.tunnelId}.cfargotunnel.com`;
 	const existing = await cfRequest<CfDnsRecord[]>(
 		cfg,
 		"GET",
 		`/zones/${cfg.zoneId}/dns_records?name=${encodeURIComponent(hostname)}`,
+		undefined,
+		fetchImpl,
 	);
 	const matching = existing.find(
 		(r) => r.type === "CNAME" && r.content === target,
@@ -201,16 +220,21 @@ async function deleteCloudflareTunnelCname(
 		cfg,
 		"DELETE",
 		`/zones/${cfg.zoneId}/dns_records/${matching.id}`,
+		undefined,
+		fetchImpl,
 	);
 	return true;
 }
 
-export async function publishSubdomainForProject(params: {
-	prjId: number;
-	userId: string;
-	subdomain: string;
-	port: number;
-}): Promise<{
+export async function publishSubdomainForProject(
+	params: {
+		prjId: number;
+		userId: string;
+		subdomain: string;
+		port: number;
+	},
+	deps?: PublishDeps,
+): Promise<{
 	url: string;
 	hostname: string;
 	subdomain: string;
@@ -219,6 +243,10 @@ export async function publishSubdomainForProject(params: {
 	status: "published";
 }> {
 	const { prjId, userId, port } = params;
+	const fetchImpl = deps?.fetchImpl ?? fetch;
+	const kubeClient = deps?.kubeClient ?? defaultKubeClient;
+	const findContainerId = deps?.findContainerId ?? findContainerIdForProject;
+
 	if (!Number.isInteger(port) || port < 1 || port > 65535) {
 		throw new Error(
 			`Invalid port "${port}". Port must be an integer between 1 and 65535.`,
@@ -230,7 +258,7 @@ export async function publishSubdomainForProject(params: {
 		);
 	}
 
-	const containerId = await findContainerIdForProject(prjId, userId);
+	const containerId = await findContainerId(prjId, userId);
 	if (!containerId) {
 		throw new Error("Project sandbox not found or access denied.");
 	}
@@ -249,25 +277,31 @@ export async function publishSubdomainForProject(params: {
 	const hostname = `${subdomain}.${cfg.baseDomain}`;
 
 	// 1. Register/update the K8s ClusterIP Service pub-<subdomain> -> pod:<port>
-	const svcInfo = await upsertPublishedK8sService({
-		namespace: parsed.namespace,
-		subdomain,
-		hostname,
-		vmName: parsed.name,
-		prjId,
-		targetPort: port,
-	});
+	const svcInfo = await upsertPublishedK8sService(
+		{
+			namespace: parsed.namespace,
+			subdomain,
+			hostname,
+			vmName: parsed.name,
+			prjId,
+			targetPort: port,
+		},
+		kubeClient,
+	);
 
 	// 2. Ensure Cloudflare DNS CNAME <subdomain>.neonesta.me -> <tunnelId>.cfargotunnel.com
 	try {
-		await upsertCloudflareTunnelCname(cfg, hostname);
+		await upsertCloudflareTunnelCname(cfg, hostname, fetchImpl);
 	} catch (err) {
 		// Roll back K8s Service if Cloudflare DNS rejected the hostname
-		await deletePublishedK8sService({
-			namespace: parsed.namespace,
-			subdomain,
-			prjId,
-		}).catch(() => {});
+		await deletePublishedK8sService(
+			{
+				namespace: parsed.namespace,
+				subdomain,
+				prjId,
+			},
+			kubeClient,
+		).catch(() => {});
 		throw err;
 	}
 
@@ -281,13 +315,20 @@ export async function publishSubdomainForProject(params: {
 	};
 }
 
-export async function unpublishSubdomainForProject(params: {
-	prjId: number;
-	userId: string;
-	subdomain: string;
-}): Promise<{ hostname: string; removed: boolean }> {
+export async function unpublishSubdomainForProject(
+	params: {
+		prjId: number;
+		userId: string;
+		subdomain: string;
+	},
+	deps?: PublishDeps,
+): Promise<{ hostname: string; removed: boolean }> {
 	const { prjId, userId } = params;
-	const containerId = await findContainerIdForProject(prjId, userId);
+	const fetchImpl = deps?.fetchImpl ?? fetch;
+	const kubeClient = deps?.kubeClient ?? defaultKubeClient;
+	const findContainerId = deps?.findContainerId ?? findContainerIdForProject;
+
+	const containerId = await findContainerId(prjId, userId);
 	if (!containerId) {
 		throw new Error("Project sandbox not found or access denied.");
 	}
@@ -305,13 +346,16 @@ export async function unpublishSubdomainForProject(params: {
 	);
 	const hostname = `${subdomain}.${cfg.baseDomain}`;
 
-	const k8sRemoved = await deletePublishedK8sService({
-		namespace: parsed.namespace,
-		subdomain,
-		prjId,
-	});
+	const k8sRemoved = await deletePublishedK8sService(
+		{
+			namespace: parsed.namespace,
+			subdomain,
+			prjId,
+		},
+		kubeClient,
+	);
 	const dnsRemoved = k8sRemoved
-		? await deleteCloudflareTunnelCname(cfg, hostname)
+		? await deleteCloudflareTunnelCname(cfg, hostname, fetchImpl)
 		: false;
 
 	return { hostname, removed: k8sRemoved || dnsRemoved };
@@ -319,23 +363,32 @@ export async function unpublishSubdomainForProject(params: {
 
 export async function cleanupPublishedSubdomainsForProject(
 	prjId: number,
+	deps?: Pick<PublishDeps, "fetchImpl" | "kubeClient">,
 ): Promise<void> {
+	const fetchImpl = deps?.fetchImpl ?? fetch;
+	const kubeClient = deps?.kubeClient ?? defaultKubeClient;
 	try {
 		const cfg = getPublishConfig();
 		const { namespace } = getKubeConfig();
 		const published = await listPublishedK8sServicesForProject(
 			namespace,
 			prjId,
+			kubeClient,
 		);
 		for (const item of published) {
 			if (!item.subdomain) continue;
-			await deletePublishedK8sService({
-				namespace,
-				subdomain: item.subdomain,
-				prjId,
-			}).catch(() => {});
+			await deletePublishedK8sService(
+				{
+					namespace,
+					subdomain: item.subdomain,
+					prjId,
+				},
+				kubeClient,
+			).catch(() => {});
 			if (item.hostname) {
-				await deleteCloudflareTunnelCname(cfg, item.hostname).catch(() => {});
+				await deleteCloudflareTunnelCname(cfg, item.hostname, fetchImpl).catch(
+					() => {},
+				);
 			}
 		}
 	} catch {
